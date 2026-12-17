@@ -8,6 +8,14 @@ const crypto = require("crypto");
 const path = require("path");
 const fs = require("fs");
 
+// Never let a single failed Telegram call or bad request bring the whole app down
+process.on("unhandledRejection", (err) => {
+  console.error("Unhandled rejection:", err && err.message ? err.message : err);
+});
+process.on("uncaughtException", (err) => {
+  console.error("Uncaught exception:", err && err.stack ? err.stack : err);
+});
+
 // ──────────────────────────────────────────────
 // CONFIG
 // ──────────────────────────────────────────────

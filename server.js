@@ -1,10 +1,10 @@
 require("dotenv").config();
 const express = require("express");
-const cors = require("cors");
 const Database = require("better-sqlite3");
 const TelegramBot = require("node-telegram-bot-api");
 const cron = require("node-cron");
 const QRCode = require("qrcode");
+const crypto = require("crypto");
 const path = require("path");
 const fs = require("fs");
 
@@ -12,16 +12,28 @@ const fs = require("fs");
 // CONFIG
 // ──────────────────────────────────────────────
 const PORT = process.env.PORT || 3000;
-const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
-let DOCTOR_CHAT_ID = process.env.DOCTOR_TELEGRAM_ID || null;
+const BOT_TOKEN = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+const APP_PIN = (process.env.APP_PIN || "").trim();
+const TZ = "Europe/Kyiv";
+const EXTRA_BACKUP_CHATS = (process.env.BACKUP_CHAT_IDS || "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+const SESSION_DAYS = 3650; // "forever"; changing APP_PIN logs out every device
+const LOCAL_BACKUPS_KEEP = 14;
+
+const STATUSES = ["pending", "confirmed", "done", "cancelled", "no_show"];
+const OPEN_STATUSES = ["pending", "confirmed"];
+const MISSED_STATUSES = ["cancelled", "no_show"];
 
 // ──────────────────────────────────────────────
 // DATABASE
 // ──────────────────────────────────────────────
-const dbPath = path.join(__dirname, "data", "app.db");
-fs.mkdirSync(path.join(__dirname, "data"), { recursive: true });
+const DATA_DIR = path.join(__dirname, "data");
+const BACKUP_DIR = path.join(DATA_DIR, "backups");
+fs.mkdirSync(BACKUP_DIR, { recursive: true });
 
-const db = new Database(dbPath);
+const db = new Database(path.join(DATA_DIR, "app.db"));
 db.pragma("journal_mode = WAL");
 
 db.exec(`
@@ -52,7 +64,274 @@ db.exec(`
     key TEXT PRIMARY KEY,
     value TEXT
   );
+
+  CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY,
+    expires_at INTEGER NOT NULL
+  );
 `);
+
+// Additive migrations — never drop existing data
+function addColumn(table, column, definition) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  if (!cols.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+}
+addColumn("patients", "notes", "TEXT");
+addColumn("sessions", "pin_fp", "TEXT");
+
+const getSetting = (key) => {
+  const row = db.prepare("SELECT value FROM settings WHERE key = ?").get(key);
+  return row ? row.value : null;
+};
+const setSetting = (key, value) =>
+  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run(key, String(value));
+
+const getDoctorChatId = () => getSetting("doctor_chat_id") || process.env.DOCTOR_TELEGRAM_ID || null;
+
+// ──────────────────────────────────────────────
+// HELPERS
+// ──────────────────────────────────────────────
+function kyivDate(offsetDays = 0) {
+  const d = new Date(Date.now() + offsetDays * 86400000);
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
+}
+const fmtDateUA = (ymd) => {
+  const [y, m, d] = String(ymd).split("-");
+  return `${d}.${m}.${y}`;
+};
+const priceNum = (p) => {
+  const n = parseFloat(String(p ?? "").replace(/\s/g, "").replace(",", "."));
+  return Number.isFinite(n) ? n : 0;
+};
+const digits = (s) => String(s || "").replace(/\D/g, "");
+const norm = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
+const clean = (v) => {
+  const s = String(v ?? "").trim();
+  return s || null;
+};
+const isYmd = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s));
+const isHm = (s) => /^\d{2}:\d{2}$/.test(String(s));
+const httpError = (status, message) => Object.assign(new Error(message), { status });
+
+const APPT_SELECT = `
+  SELECT a.id, a.patient_id, a.date, a.time_from, a.time_to, a.visit_type, a.price, a.comment,
+         a.status, a.reminder_sent, a.created_at,
+         p.name AS patient_name, p.phone AS patient_phone,
+         (p.telegram_chat_id IS NOT NULL) AS has_telegram
+  FROM appointments a
+  JOIN patients p ON p.id = a.patient_id`;
+const getAppt = (id) => db.prepare(`${APPT_SELECT} WHERE a.id = ?`).get(id);
+const getPatientRow = (id) => db.prepare("SELECT * FROM patients WHERE id = ?").get(id);
+
+function publicPatient(p) {
+  return {
+    id: p.id,
+    name: p.name,
+    phone: p.phone,
+    notes: p.notes,
+    created_at: p.created_at,
+    has_telegram: !!p.telegram_chat_id,
+  };
+}
+
+// Aggregate stats for every patient (small practice → done in JS)
+function patientSummaries() {
+  const today = kyivDate();
+  const patients = db.prepare("SELECT * FROM patients").all();
+  const appts = db.prepare("SELECT patient_id, date, status, price FROM appointments").all();
+  const map = new Map();
+  for (const p of patients) {
+    map.set(p.id, {
+      ...publicPatient(p),
+      visits_done: 0,
+      total_spent: 0,
+      missed: 0,
+      total_appts: 0,
+      last_visit: null,
+      next_visit: null,
+      first_date: null,
+    });
+  }
+  for (const a of appts) {
+    const s = map.get(a.patient_id);
+    if (!s) continue;
+    s.total_appts++;
+    if (!s.first_date || a.date < s.first_date) s.first_date = a.date;
+    if (a.status === "done") {
+      s.visits_done++;
+      s.total_spent += priceNum(a.price);
+      if (!s.last_visit || a.date > s.last_visit) s.last_visit = a.date;
+    } else if (MISSED_STATUSES.includes(a.status)) {
+      s.missed++;
+    } else if (a.date >= today && (!s.next_visit || a.date < s.next_visit)) {
+      s.next_visit = a.date;
+    }
+  }
+  return [...map.values()];
+}
+
+function filterPatients(list, q) {
+  const nq = norm(q);
+  const dq = digits(q);
+  if (!nq) return list;
+  return list.filter(
+    (p) => norm(p.name).includes(nq) || (dq.length >= 3 && digits(p.phone).includes(dq))
+  );
+}
+
+// Find or create the patient for an appointment
+function resolvePatient(body) {
+  const phone = String(body.patient_phone || "").trim();
+  if (body.patient_id) {
+    const p = getPatientRow(Number(body.patient_id));
+    if (!p) throw httpError(400, "Пацієнта не знайдено");
+    if (phone && phone !== (p.phone || "")) {
+      db.prepare("UPDATE patients SET phone = ? WHERE id = ?").run(phone, p.id);
+    }
+    return p.id;
+  }
+  const name = String(body.patient_name || "").trim();
+  if (!name) throw httpError(400, "Вкажіть ПІБ пацієнта");
+  const ph = digits(phone);
+  const match = db
+    .prepare("SELECT id, name, phone FROM patients")
+    .all()
+    .find(
+      (p) =>
+        norm(p.name) === norm(name) &&
+        (!ph || !p.phone || digits(p.phone).slice(-9) === ph.slice(-9))
+    );
+  if (match) {
+    if (phone && !match.phone) db.prepare("UPDATE patients SET phone = ? WHERE id = ?").run(phone, match.id);
+    return match.id;
+  }
+  return db.prepare("INSERT INTO patients (name, phone) VALUES (?, ?)").run(name, phone || null)
+    .lastInsertRowid;
+}
+
+function apptFields(b, fallbackStatus = "pending") {
+  if (!isYmd(b.date)) throw httpError(400, "Невірна дата");
+  if (!isHm(b.time_from) || !isHm(b.time_to)) throw httpError(400, "Невірний час");
+  return {
+    date: b.date,
+    time_from: b.time_from,
+    time_to: b.time_to,
+    visit_type: clean(b.visit_type),
+    price: clean(b.price),
+    comment: clean(b.comment),
+    status: STATUSES.includes(b.status) ? b.status : fallbackStatus,
+  };
+}
+
+// ──────────────────────────────────────────────
+// BACKUPS
+// ──────────────────────────────────────────────
+function buildBackup() {
+  return {
+    app: "bakulina-ortho",
+    version: 2,
+    created_at: new Date().toISOString(),
+    patients: db.prepare("SELECT * FROM patients ORDER BY id").all(),
+    appointments: db.prepare("SELECT * FROM appointments ORDER BY id").all(),
+  };
+}
+
+function saveLocalBackup(tag = "auto") {
+  try {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    fs.writeFileSync(path.join(BACKUP_DIR, `backup-${stamp}-${tag}.json`), JSON.stringify(buildBackup()));
+    const files = fs.readdirSync(BACKUP_DIR).filter((f) => f.endsWith(".json")).sort();
+    for (const f of files.slice(0, Math.max(0, files.length - LOCAL_BACKUPS_KEEP))) {
+      fs.unlinkSync(path.join(BACKUP_DIR, f));
+    }
+  } catch (err) {
+    console.error("Local backup failed:", err.message);
+  }
+}
+
+async function sendBackup(reason = "щоденна") {
+  if (!bot) return { ok: false, error: "Telegram-бот не налаштований" };
+  const targets = [...new Set([getDoctorChatId(), ...EXTRA_BACKUP_CHATS].filter(Boolean))];
+  if (!targets.length) return { ok: false, error: "Лікар ще не підключений до бота" };
+
+  const data = buildBackup();
+  const buffer = Buffer.from(JSON.stringify(data, null, 1));
+  const filename = `bakulina-backup-${kyivDate()}.json`;
+  const caption =
+    `🗄 Резервна копія (${reason}) — ${fmtDateUA(kyivDate())}\n` +
+    `Пацієнтів: ${data.patients.length}, записів: ${data.appointments.length}\n\n` +
+    `Збережіть цей файл. Якщо дані зникнуть — завантажте його в додатку: ⚙️ → Відновити з файлу.`;
+
+  let sent = 0;
+  for (const chatId of targets) {
+    try {
+      await bot.sendDocument(chatId, buffer, { caption }, { filename, contentType: "application/json" });
+      sent++;
+    } catch (err) {
+      console.error(`Backup to ${chatId} failed:`, err.message);
+    }
+  }
+  return sent ? { ok: true, sent } : { ok: false, error: "Не вдалося надіслати копію" };
+}
+
+function restoreFrom(data) {
+  if (!data || !Array.isArray(data.patients) || !Array.isArray(data.appointments)) {
+    throw httpError(400, "Файл не схожий на резервну копію");
+  }
+  const patientIds = new Set(data.patients.map((p) => p.id));
+  for (const a of data.appointments) {
+    if (!patientIds.has(a.patient_id) || !isYmd(a.date) || !a.time_from || !a.time_to) {
+      throw httpError(400, "Файл пошкоджений: некоректний запис");
+    }
+  }
+
+  saveLocalBackup("before-restore");
+
+  db.transaction(() => {
+    db.prepare("DELETE FROM appointments").run();
+    db.prepare("DELETE FROM patients").run();
+    const insP = db.prepare(
+      `INSERT INTO patients (id, name, phone, telegram_chat_id, notes, created_at)
+       VALUES (@id, @name, @phone, @telegram_chat_id, @notes, @created_at)`
+    );
+    for (const p of data.patients) {
+      insP.run({
+        id: p.id,
+        name: p.name || "Без імені",
+        phone: p.phone ?? null,
+        telegram_chat_id: p.telegram_chat_id ?? null,
+        notes: p.notes ?? null,
+        created_at: p.created_at ?? null,
+      });
+    }
+    const insA = db.prepare(
+      `INSERT INTO appointments (id, patient_id, date, time_from, time_to, visit_type, price, comment, status, reminder_sent, created_at)
+       VALUES (@id, @patient_id, @date, @time_from, @time_to, @visit_type, @price, @comment, @status, @reminder_sent, @created_at)`
+    );
+    for (const a of data.appointments) {
+      insA.run({
+        id: a.id,
+        patient_id: a.patient_id,
+        date: a.date,
+        time_from: a.time_from,
+        time_to: a.time_to,
+        visit_type: a.visit_type ?? null,
+        price: a.price ?? null,
+        comment: a.comment ?? null,
+        status: STATUSES.includes(a.status) ? a.status : "pending",
+        reminder_sent: a.reminder_sent ? 1 : 0,
+        created_at: a.created_at ?? null,
+      });
+    }
+  })();
+
+  return { patients: data.patients.length, appointments: data.appointments.length };
+}
 
 // ──────────────────────────────────────────────
 // TELEGRAM BOT
@@ -63,381 +342,619 @@ if (BOT_TOKEN) {
   bot = new TelegramBot(BOT_TOKEN, { polling: true });
   console.log("Telegram bot started");
 
-  // /start command — link patient
+  bot.on("polling_error", (err) => console.error("Telegram polling error:", err.code, err.message));
+
   bot.onText(/\/start(.*)/, (msg, match) => {
-    const chatId = msg.chat.id;
+    const chatId = String(msg.chat.id);
     const param = (match[1] || "").trim();
 
-    // If doctor starts the bot, save their chat ID
     if (param === "doctor") {
-      DOCTOR_CHAT_ID = String(chatId);
-      db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run(
-        "doctor_chat_id",
-        DOCTOR_CHAT_ID
+      setSetting("doctor_chat_id", chatId);
+      bot.sendMessage(
+        chatId,
+        "✅ Вас підключено як лікаря. Ви отримуватимете сповіщення про підтвердження/скасування записів і щоденну резервну копію бази.\n\nКоманда /backup — надіслати копію зараз."
       );
-      bot.sendMessage(chatId, "✅ Вас підключено як лікаря. Ви будете отримувати сповіщення про підтвердження/скасування записів.");
       return;
     }
 
-    // Patient start — try to link by patient ID
-    if (param) {
-      const patientId = parseInt(param, 10);
-      if (patientId) {
-        const patient = db.prepare("SELECT * FROM patients WHERE id = ?").get(patientId);
-        if (patient) {
-          db.prepare("UPDATE patients SET telegram_chat_id = ? WHERE id = ?").run(
-            String(chatId),
-            patientId
-          );
-          bot.sendMessage(
-            chatId,
-            `Вітаємо, ${patient.name}! 👋\n\nВас підключено до системи нагадувань. Ви отримуватимете повідомлення за добу до запису.`
-          );
-          return;
-        }
+    const patientId = parseInt(param, 10);
+    if (patientId) {
+      const patient = getPatientRow(patientId);
+      if (patient) {
+        db.prepare("UPDATE patients SET telegram_chat_id = ? WHERE id = ?").run(chatId, patientId);
+        bot.sendMessage(
+          chatId,
+          `Вітаємо, ${patient.name}! 👋\n\nВас підключено до системи нагадувань. Ви отримуватимете повідомлення за добу до запису.`
+        );
+        const doctor = getDoctorChatId();
+        if (doctor) bot.sendMessage(doctor, `📲 ${patient.name} підключив(ла) Telegram-нагадування`);
+        return;
       }
     }
 
-    // Generic start — try to find patient by Telegram username or save chat ID for later
     bot.sendMessage(
       chatId,
-      `Вітаємо! 👋\n\nЦей бот надсилає нагадування про ваші записи до лікаря-ортодонта.\n\nВаш Telegram підключено. Коли лікар створить для вас запис, ви отримаєте нагадування автоматично.`
-    );
-
-    // Save chat ID with username for potential matching later
-    const username = msg.from.username;
-    if (username) {
-      db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run(
-        `tg_user_${username.toLowerCase()}`,
-        String(chatId)
-      );
-    }
-    // Also save by chat ID for phone-based linking
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run(
-      `tg_chat_${chatId}`,
-      JSON.stringify({
-        chatId: String(chatId),
-        firstName: msg.from.first_name || "",
-        lastName: msg.from.last_name || "",
-        username: username || "",
-      })
+      "Вітаємо! 👋\n\nЦей бот надсилає нагадування про ваші записи до лікаря-ортодонта.\n\nЩоб отримувати нагадування, відкрийте персональне посилання, яке надішле лікар."
     );
   });
 
-  // Handle callback queries (confirm / cancel buttons)
+  bot.onText(/\/backup/, async (msg) => {
+    if (String(msg.chat.id) !== String(getDoctorChatId())) return;
+    const result = await sendBackup("на запит");
+    if (!result.ok) bot.sendMessage(msg.chat.id, `Не вдалося: ${result.error}`);
+  });
+
   bot.on("callback_query", (query) => {
-    const chatId = query.message.chat.id;
-    const data = query.data; // "confirm_123" or "cancel_123"
+    const chatId = String(query.message.chat.id);
+    const [action, idStr] = String(query.data || "").split("_");
+    const appt = getAppt(parseInt(idStr, 10));
+    const owner = appt && getPatientRow(appt.patient_id);
 
-    const [action, appointmentId] = data.split("_");
-    const appt = db
-      .prepare(
-        `SELECT a.*, p.name as patient_name 
-         FROM appointments a 
-         JOIN patients p ON a.patient_id = p.id 
-         WHERE a.id = ?`
-      )
-      .get(parseInt(appointmentId, 10));
-
-    if (!appt) {
+    if (!appt || !owner || String(owner.telegram_chat_id) !== chatId) {
       bot.answerCallbackQuery(query.id, { text: "Запис не знайдено" });
       return;
     }
+    if (!OPEN_STATUSES.includes(appt.status)) {
+      bot.answerCallbackQuery(query.id, { text: "Цей запис вже оброблено" });
+      return;
+    }
+
+    const when = `${fmtDateUA(appt.date)} о ${appt.time_from}`;
+    const doctor = getDoctorChatId();
 
     if (action === "confirm") {
       db.prepare("UPDATE appointments SET status = 'confirmed' WHERE id = ?").run(appt.id);
       bot.answerCallbackQuery(query.id, { text: "✅ Підтверджено!" });
-      bot.editMessageText(
-        `✅ Ви підтвердили запис на ${appt.date} о ${appt.time_from}.\n\nДякуємо! Чекаємо на вас.`,
-        { chat_id: chatId, message_id: query.message.message_id }
-      );
-
-      // Notify doctor
-      if (DOCTOR_CHAT_ID) {
-        bot.sendMessage(
-          DOCTOR_CHAT_ID,
-          `✅ ${appt.patient_name} підтвердив(ла) запис на ${appt.date} о ${appt.time_from}`
-        );
-      }
+      bot.editMessageText(`✅ Ви підтвердили запис на ${when}.\n\nДякуємо! Чекаємо на вас.`, {
+        chat_id: chatId,
+        message_id: query.message.message_id,
+      });
+      if (doctor) bot.sendMessage(doctor, `✅ ${appt.patient_name} підтвердив(ла) запис на ${when}`);
     } else if (action === "cancel") {
       db.prepare("UPDATE appointments SET status = 'cancelled' WHERE id = ?").run(appt.id);
       bot.answerCallbackQuery(query.id, { text: "❌ Скасовано" });
       bot.editMessageText(
-        `❌ Ви скасували запис на ${appt.date} о ${appt.time_from}.\n\nЯкщо хочете перезаписатися — зверніться до лікаря.`,
+        `❌ Ви скасували запис на ${when}.\n\nЯкщо хочете перезаписатися — зверніться до лікаря.`,
         { chat_id: chatId, message_id: query.message.message_id }
       );
-
-      // Notify doctor
-      if (DOCTOR_CHAT_ID) {
-        bot.sendMessage(
-          DOCTOR_CHAT_ID,
-          `❌ ${appt.patient_name} скасував(ла) запис на ${appt.date} о ${appt.time_from}`
-        );
-      }
+      if (doctor) bot.sendMessage(doctor, `❌ ${appt.patient_name} скасував(ла) запис на ${when}`);
     }
   });
-
-  // Load saved doctor chat ID
-  const savedDoctorId = db.prepare("SELECT value FROM settings WHERE key = ?").get("doctor_chat_id");
-  if (savedDoctorId) {
-    DOCTOR_CHAT_ID = savedDoctorId.value;
-  }
 } else {
   console.log("No TELEGRAM_BOT_TOKEN set — bot disabled");
 }
 
 // ──────────────────────────────────────────────
-// CRON: Send reminders at 10:00 every day
+// CRON
 // ──────────────────────────────────────────────
-cron.schedule("0 10 * * *", () => {
-  sendReminders();
-}, { timezone: "Europe/Kyiv" });
+// Reminders: every day at 10:00 Kyiv time for tomorrow's appointments
+cron.schedule("0 10 * * *", () => sendReminders(), { timezone: TZ });
+
+// Backups: every day at 23:00 Kyiv time
+cron.schedule(
+  "0 23 * * *",
+  async () => {
+    saveLocalBackup("daily");
+    const result = await sendBackup("щоденна");
+    console.log("Daily backup:", JSON.stringify(result));
+  },
+  { timezone: TZ }
+);
 
 function sendReminders() {
   if (!bot) return;
-
-  // Get tomorrow's date
-  const tomorrow = new Date();
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  const tomorrowStr = tomorrow.toISOString().split("T")[0]; // YYYY-MM-DD
-
-  const appointments = db
+  const tomorrow = kyivDate(1);
+  const appts = db
     .prepare(
-      `SELECT a.*, p.name as patient_name, p.telegram_chat_id, p.phone
-       FROM appointments a
-       JOIN patients p ON a.patient_id = p.id
-       WHERE a.date = ? AND a.reminder_sent = 0 AND a.status != 'cancelled'`
+      `SELECT a.*, p.name AS patient_name, p.telegram_chat_id
+       FROM appointments a JOIN patients p ON a.patient_id = p.id
+       WHERE a.date = ? AND a.reminder_sent = 0 AND a.status IN ('pending', 'confirmed')`
     )
-    .all(tomorrowStr);
+    .all(tomorrow);
 
-  for (const appt of appointments) {
-    if (appt.telegram_chat_id) {
-      const visitInfo = appt.visit_type ? ` на ${appt.visit_type}` : "";
-      bot.sendMessage(appt.telegram_chat_id, `Вітаємо, ${appt.patient_name}! 👋\n\nНагадуємо, що завтра о ${appt.time_from} у вас запис${visitInfo}.\n\nПідтвердіть, будь ласка:`, {
-        reply_markup: {
-          inline_keyboard: [
-            [
-              { text: "✅ Так, буду", callback_data: `confirm_${appt.id}` },
-              { text: "❌ Скасувати", callback_data: `cancel_${appt.id}` },
+  for (const appt of appts) {
+    if (!appt.telegram_chat_id) continue;
+    const visitInfo = appt.visit_type ? ` на ${appt.visit_type}` : "";
+    bot
+      .sendMessage(
+        appt.telegram_chat_id,
+        `Вітаємо, ${appt.patient_name}! 👋\n\nНагадуємо, що завтра о ${appt.time_from} у вас запис${visitInfo}.\n\nПідтвердіть, будь ласка:`,
+        {
+          reply_markup: {
+            inline_keyboard: [
+              [
+                { text: "✅ Так, буду", callback_data: `confirm_${appt.id}` },
+                { text: "❌ Скасувати", callback_data: `cancel_${appt.id}` },
+              ],
             ],
-          ],
-        },
-      });
-
-      db.prepare("UPDATE appointments SET reminder_sent = 1 WHERE id = ?").run(appt.id);
-      console.log(`Reminder sent to ${appt.patient_name} for ${appt.date} ${appt.time_from}`);
-    }
+          },
+        }
+      )
+      .then(() => db.prepare("UPDATE appointments SET reminder_sent = 1 WHERE id = ?").run(appt.id))
+      .catch((err) => console.error(`Reminder to ${appt.patient_name} failed:`, err.message));
   }
-
-  console.log(`Reminders check done. ${appointments.length} appointments for ${tomorrowStr}`);
+  console.log(`Reminders check done. ${appts.length} appointments for ${tomorrow}`);
 }
 
 // ──────────────────────────────────────────────
-// EXPRESS API
+// EXPRESS
 // ──────────────────────────────────────────────
 const app = express();
-app.use(cors());
-app.use(express.json());
+app.set("trust proxy", 1);
+app.use(express.json({ limit: "20mb" }));
 app.use(express.static(path.join(__dirname, "public")));
 
-// --- Patients ---
+// --- Auth (PIN) ---
+function getCookie(req, name) {
+  for (const part of (req.headers.cookie || "").split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === name) return decodeURIComponent(v.join("="));
+  }
+  return null;
+}
+const sha = (s) => crypto.createHash("sha256").update(String(s)).digest();
+// Fingerprint of the current PIN: sessions made with an old PIN stop working
+const PIN_FP = APP_PIN ? sha("pin:" + APP_PIN).toString("hex").slice(0, 32) : "";
+const SESSION_MAX_AGE = SESSION_DAYS * 86400;
 
-// Get all patients
-app.get("/api/patients", (req, res) => {
-  const patients = db.prepare("SELECT * FROM patients ORDER BY name").all();
-  res.json(patients);
-});
-
-// Search patients by name
-app.get("/api/patients/search", (req, res) => {
-  const q = req.query.q || "";
-  const patients = db
-    .prepare("SELECT * FROM patients WHERE name LIKE ? ORDER BY name LIMIT 10")
-    .all(`%${q}%`);
-  res.json(patients);
-});
-
-// Create patient
-app.post("/api/patients", (req, res) => {
-  const { name, phone } = req.body;
-  const result = db
-    .prepare("INSERT INTO patients (name, phone) VALUES (?, ?)")
-    .run(name, phone || null);
-  const patient = db.prepare("SELECT * FROM patients WHERE id = ?").get(result.lastInsertRowid);
-  res.json(patient);
-});
-
-// Update patient
-app.put("/api/patients/:id", (req, res) => {
-  const { name, phone } = req.body;
-  db.prepare("UPDATE patients SET name = ?, phone = ? WHERE id = ?").run(
-    name,
-    phone || null,
-    req.params.id
+function isAuthed(req) {
+  if (!APP_PIN) return true;
+  const token = getCookie(req, "sid");
+  if (!token) return false;
+  const row = db.prepare("SELECT expires_at, pin_fp FROM sessions WHERE token = ?").get(token);
+  return !!row && row.expires_at > Date.now() && row.pin_fp === PIN_FP;
+}
+function setSessionCookie(req, res, token) {
+  res.setHeader(
+    "Set-Cookie",
+    `sid=${token}; HttpOnly; Path=/; Max-Age=${SESSION_MAX_AGE}; SameSite=Lax${req.secure ? "; Secure" : ""}`
   );
-  const patient = db.prepare("SELECT * FROM patients WHERE id = ?").get(req.params.id);
-  res.json(patient);
+}
+const loginFails = new Map();
+
+app.get("/api/auth", (req, res) => {
+  const authed = isAuthed(req);
+  // Renew on every app open so browsers never expire the login
+  if (authed && APP_PIN) {
+    const token = getCookie(req, "sid");
+    db.prepare("UPDATE sessions SET expires_at = ? WHERE token = ?").run(Date.now() + SESSION_MAX_AGE * 1000, token);
+    setSessionCookie(req, res, token);
+  }
+  res.json({ pinRequired: !!APP_PIN, authed });
+});
+
+app.post("/api/login", (req, res) => {
+  if (!APP_PIN) return res.json({ ok: true });
+  const ip = req.ip || "unknown";
+  const rec = loginFails.get(ip) || { count: 0, until: 0 };
+  if (rec.until > Date.now()) {
+    return res.status(429).json({ error: "Забагато спроб. Спробуйте за 5 хвилин." });
+  }
+  if (!crypto.timingSafeEqual(sha(req.body && req.body.pin), sha(APP_PIN))) {
+    rec.count++;
+    if (rec.count >= 5) {
+      rec.count = 0;
+      rec.until = Date.now() + 5 * 60 * 1000;
+    }
+    loginFails.set(ip, rec);
+    return res.status(401).json({ error: "Невірний PIN" });
+  }
+  loginFails.delete(ip);
+  db.prepare("DELETE FROM sessions WHERE expires_at < ? OR pin_fp IS NOT ?").run(Date.now(), PIN_FP);
+  const token = crypto.randomBytes(32).toString("hex");
+  db.prepare("INSERT INTO sessions (token, expires_at, pin_fp) VALUES (?, ?, ?)").run(
+    token,
+    Date.now() + SESSION_MAX_AGE * 1000,
+    PIN_FP
+  );
+  setSessionCookie(req, res, token);
+  res.json({ ok: true });
+});
+
+app.post("/api/logout", (req, res) => {
+  const token = getCookie(req, "sid");
+  if (token) db.prepare("DELETE FROM sessions WHERE token = ?").run(token);
+  res.setHeader("Set-Cookie", "sid=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax");
+  res.json({ ok: true });
+});
+
+app.use("/api", (req, res, next) => {
+  if (isAuthed(req)) return next();
+  res.status(401).json({ error: "unauthorized" });
+});
+
+// --- Patients ---
+app.get("/api/patients", (req, res) => {
+  const sort = String(req.query.sort || "name");
+  const list = filterPatients(patientSummaries(), req.query.q);
+  const byName = (a, b) => a.name.localeCompare(b.name, "uk");
+  if (sort === "last") list.sort((a, b) => (b.last_visit || "").localeCompare(a.last_visit || "") || byName(a, b));
+  else if (sort === "spent") list.sort((a, b) => b.total_spent - a.total_spent || byName(a, b));
+  else list.sort(byName);
+  res.json(list);
+});
+
+app.get("/api/patients/search", (req, res) => {
+  const q = String(req.query.q || "");
+  if (norm(q).length < 2) return res.json([]);
+  const exclude = Number(req.query.exclude) || 0;
+  const list = filterPatients(patientSummaries(), q)
+    .filter((p) => p.id !== exclude)
+    .sort((a, b) => a.name.localeCompare(b.name, "uk"))
+    .slice(0, 10);
+  res.json(list);
+});
+
+app.get("/api/patients/:id", (req, res) => {
+  const id = Number(req.params.id);
+  const summary = patientSummaries().find((p) => p.id === id);
+  if (!summary) throw httpError(404, "Пацієнта не знайдено");
+
+  const appointments = db
+    .prepare(`${APPT_SELECT} WHERE a.patient_id = ? ORDER BY a.date DESC, a.time_from DESC`)
+    .all(id);
+
+  const procMap = new Map();
+  for (const a of appointments) {
+    if (a.status !== "done") continue;
+    const key = norm(a.visit_type) || "—";
+    const item = procMap.get(key) || { name: a.visit_type || "Без типу", count: 0, sum: 0, last_date: null };
+    item.count++;
+    item.sum += priceNum(a.price);
+    if (!item.last_date || a.date > item.last_date) item.last_date = a.date;
+    procMap.set(key, item);
+  }
+  const procedures = [...procMap.values()].sort((a, b) => b.count - a.count || b.sum - a.sum);
+
+  res.json({ patient: summary, procedures, appointments });
+});
+
+app.post("/api/patients", (req, res) => {
+  const name = String(req.body.name || "").trim();
+  if (!name) throw httpError(400, "Вкажіть ПІБ");
+  const id = db
+    .prepare("INSERT INTO patients (name, phone, notes) VALUES (?, ?, ?)")
+    .run(name, clean(req.body.phone), clean(req.body.notes)).lastInsertRowid;
+  res.json(publicPatient(getPatientRow(id)));
+});
+
+app.put("/api/patients/:id", (req, res) => {
+  const p = getPatientRow(Number(req.params.id));
+  if (!p) throw httpError(404, "Пацієнта не знайдено");
+  const b = req.body || {};
+  const name = b.name !== undefined ? String(b.name).trim() : p.name;
+  if (!name) throw httpError(400, "ПІБ не може бути порожнім");
+  const phone = b.phone !== undefined ? clean(b.phone) : p.phone;
+  const notes = b.notes !== undefined ? clean(b.notes) : p.notes;
+  db.prepare("UPDATE patients SET name = ?, phone = ?, notes = ? WHERE id = ?").run(name, phone, notes, p.id);
+  res.json(publicPatient(getPatientRow(p.id)));
+});
+
+app.delete("/api/patients/:id", (req, res) => {
+  const id = Number(req.params.id);
+  if (!getPatientRow(id)) throw httpError(404, "Пацієнта не знайдено");
+  saveLocalBackup("before-delete-patient");
+  db.transaction(() => {
+    db.prepare("DELETE FROM appointments WHERE patient_id = ?").run(id);
+    db.prepare("DELETE FROM patients WHERE id = ?").run(id);
+  })();
+  res.json({ ok: true });
+});
+
+// Merge: everything from other_id moves into :id, other_id is deleted
+app.post("/api/patients/:id/merge", (req, res) => {
+  const keep = getPatientRow(Number(req.params.id));
+  const other = getPatientRow(Number(req.body && req.body.other_id));
+  if (!keep || !other) throw httpError(404, "Пацієнта не знайдено");
+  if (keep.id === other.id) throw httpError(400, "Це та сама картка");
+
+  saveLocalBackup("before-merge");
+  const moved = db.transaction(() => {
+    const n = db.prepare("UPDATE appointments SET patient_id = ? WHERE patient_id = ?").run(keep.id, other.id).changes;
+    const notes = [keep.notes, other.notes].filter(Boolean).join("\n\n");
+    db.prepare("UPDATE patients SET phone = ?, telegram_chat_id = ?, notes = ? WHERE id = ?").run(
+      keep.phone || other.phone,
+      keep.telegram_chat_id || other.telegram_chat_id,
+      notes || null,
+      keep.id
+    );
+    db.prepare("DELETE FROM patients WHERE id = ?").run(other.id);
+    return n;
+  })();
+  res.json({ ok: true, moved });
 });
 
 // --- Appointments ---
-
-// Get appointments for a date
 app.get("/api/appointments", (req, res) => {
-  const { date } = req.query;
-  if (!date) return res.status(400).json({ error: "date required" });
-
-  const appts = db
-    .prepare(
-      `SELECT a.*, p.name as patient_name, p.phone as patient_phone, 
-              p.telegram_chat_id as patient_telegram
-       FROM appointments a
-       JOIN patients p ON a.patient_id = p.id
-       WHERE a.date = ?
-       ORDER BY a.time_from`
-    )
-    .all(date);
-  res.json(appts);
+  if (!isYmd(req.query.date)) throw httpError(400, "date required");
+  res.json(db.prepare(`${APPT_SELECT} WHERE a.date = ? ORDER BY a.time_from`).all(req.query.date));
 });
 
-// Get appointments for a month (for calendar dots)
 app.get("/api/appointments/month", (req, res) => {
   const { year, month } = req.query;
-  if (!year || !month) return res.status(400).json({ error: "year and month required" });
-
+  if (!year || !month) throw httpError(400, "year and month required");
   const prefix = `${year}-${String(month).padStart(2, "0")}`;
-  const days = db
-    .prepare(
-      `SELECT date, COUNT(*) as count 
-       FROM appointments 
-       WHERE date LIKE ? 
-       GROUP BY date`
-    )
-    .all(`${prefix}%`);
-  res.json(days);
+  res.json(
+    db
+      .prepare(
+        `SELECT date, COUNT(*) AS count FROM appointments
+         WHERE date LIKE ? AND status != 'cancelled' GROUP BY date`
+      )
+      .all(`${prefix}%`)
+  );
 });
 
-// Create appointment
 app.post("/api/appointments", (req, res) => {
-  const { patient_id, date, time_from, time_to, visit_type, price, comment } = req.body;
-
-  const result = db
-    .prepare(
-      `INSERT INTO appointments (patient_id, date, time_from, time_to, visit_type, price, comment)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(patient_id, date, time_from, time_to, visit_type || null, price || null, comment || null);
-
-  const appt = db
-    .prepare(
-      `SELECT a.*, p.name as patient_name, p.phone as patient_phone,
-              p.telegram_chat_id as patient_telegram
-       FROM appointments a
-       JOIN patients p ON a.patient_id = p.id
-       WHERE a.id = ?`
-    )
-    .get(result.lastInsertRowid);
-
-  res.json(appt);
+  const f = apptFields(req.body);
+  const id = db.transaction(() => {
+    const patientId = resolvePatient(req.body);
+    return db
+      .prepare(
+        `INSERT INTO appointments (patient_id, date, time_from, time_to, visit_type, price, comment, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(patientId, f.date, f.time_from, f.time_to, f.visit_type, f.price, f.comment, f.status).lastInsertRowid;
+  })();
+  res.json(getAppt(id));
 });
 
-// Update appointment
 app.put("/api/appointments/:id", (req, res) => {
-  const { date, time_from, time_to, visit_type, price, comment, status } = req.body;
-
-  db.prepare(
-    `UPDATE appointments 
-     SET date = ?, time_from = ?, time_to = ?, visit_type = ?, price = ?, comment = ?, status = ?,
-         reminder_sent = CASE WHEN date != ? THEN 0 ELSE reminder_sent END
-     WHERE id = ?`
-  ).run(date, time_from, time_to, visit_type || null, price || null, comment || null, status, date, req.params.id);
-
-  const appt = db
-    .prepare(
-      `SELECT a.*, p.name as patient_name, p.phone as patient_phone,
-              p.telegram_chat_id as patient_telegram
-       FROM appointments a
-       JOIN patients p ON a.patient_id = p.id
-       WHERE a.id = ?`
-    )
-    .get(req.params.id);
-
-  res.json(appt);
+  const existing = db.prepare("SELECT * FROM appointments WHERE id = ?").get(Number(req.params.id));
+  if (!existing) throw httpError(404, "Запис не знайдено");
+  const f = apptFields(req.body, existing.status);
+  db.transaction(() => {
+    const patientId = resolvePatient(req.body);
+    const moved = f.date !== existing.date || f.time_from !== existing.time_from;
+    db.prepare(
+      `UPDATE appointments
+       SET patient_id = ?, date = ?, time_from = ?, time_to = ?, visit_type = ?, price = ?, comment = ?, status = ?,
+           reminder_sent = ?
+       WHERE id = ?`
+    ).run(
+      patientId,
+      f.date,
+      f.time_from,
+      f.time_to,
+      f.visit_type,
+      f.price,
+      f.comment,
+      f.status,
+      moved ? 0 : existing.reminder_sent,
+      existing.id
+    );
+  })();
+  res.json(getAppt(existing.id));
 });
 
-// Update appointment status
 app.patch("/api/appointments/:id/status", (req, res) => {
-  const { status } = req.body;
-  db.prepare("UPDATE appointments SET status = ? WHERE id = ?").run(status, req.params.id);
-  res.json({ ok: true });
+  const status = req.body && req.body.status;
+  if (!STATUSES.includes(status)) throw httpError(400, "Невірний статус");
+  const r = db.prepare("UPDATE appointments SET status = ? WHERE id = ?").run(status, Number(req.params.id));
+  if (!r.changes) throw httpError(404, "Запис не знайдено");
+  res.json(getAppt(Number(req.params.id)));
 });
 
-// Delete appointment
 app.delete("/api/appointments/:id", (req, res) => {
-  db.prepare("DELETE FROM appointments WHERE id = ?").run(req.params.id);
+  db.prepare("DELETE FROM appointments WHERE id = ?").run(Number(req.params.id));
   res.json({ ok: true });
 });
 
-// --- Patient history ---
-app.get("/api/patients/:id/history", (req, res) => {
+// --- Statistics ---
+app.get("/api/stats", (req, res) => {
+  const month = /^\d{4}-\d{2}$/.test(String(req.query.month)) ? req.query.month : kyivDate().slice(0, 7);
+  const today = kyivDate();
+
   const appts = db
     .prepare(
-      `SELECT * FROM appointments WHERE patient_id = ? ORDER BY date DESC, time_from DESC`
+      `SELECT a.*, p.name AS patient_name FROM appointments a
+       JOIN patients p ON p.id = a.patient_id
+       WHERE substr(a.date, 1, 7) = ? ORDER BY a.date, a.time_from`
     )
-    .all(req.params.id);
-  res.json(appts);
+    .all(month);
+
+  const done = appts.filter((a) => a.status === "done");
+  const cancelled = appts.filter((a) => a.status === "cancelled").length;
+  const noShow = appts.filter((a) => a.status === "no_show").length;
+  const revenue = done.reduce((s, a) => s + priceNum(a.price), 0);
+  const expected = appts
+    .filter((a) => a.date >= today && OPEN_STATUSES.includes(a.status))
+    .reduce((s, a) => s + priceNum(a.price), 0);
+  const unmarked = appts
+    .filter((a) => a.date < today && OPEN_STATUSES.includes(a.status))
+    .map((a) => ({
+      id: a.id,
+      date: a.date,
+      time_from: a.time_from,
+      patient_name: a.patient_name,
+      visit_type: a.visit_type,
+      price: a.price,
+    }));
+
+  const firstDates = db.prepare("SELECT patient_id, MIN(date) AS first FROM appointments GROUP BY patient_id").all();
+  const newPatients = firstDates.filter((r) => r.first && r.first.startsWith(month)).length;
+
+  const procMap = new Map();
+  for (const a of done) {
+    const key = norm(a.visit_type) || "—";
+    const item = procMap.get(key) || { name: a.visit_type || "Без типу", count: 0, sum: 0 };
+    item.count++;
+    item.sum += priceNum(a.price);
+    procMap.set(key, item);
+  }
+
+  // Last 6 months trend
+  const [y, m] = month.split("-").map(Number);
+  const months = [];
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(Date.UTC(y, m - 1 - i, 1));
+    months.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
+  }
+  const trendRows = db
+    .prepare(
+      `SELECT substr(date, 1, 7) AS ym, price FROM appointments
+       WHERE status = 'done' AND substr(date, 1, 7) BETWEEN ? AND ?`
+    )
+    .all(months[0], months[5]);
+  const trend = months.map((ym) => {
+    const rows = trendRows.filter((r) => r.ym === ym);
+    return { month: ym, revenue: rows.reduce((s, r) => s + priceNum(r.price), 0), visits: rows.length };
+  });
+
+  res.json({
+    month,
+    revenue,
+    visits_done: done.length,
+    avg_check: done.length ? Math.round(revenue / done.length) : 0,
+    total: appts.length,
+    cancelled,
+    no_show: noShow,
+    cancel_rate: appts.length ? Math.round(((cancelled + noShow) / appts.length) * 100) : 0,
+    expected,
+    new_patients: newPatients,
+    unmarked,
+    procedures: [...procMap.values()].sort((a, b) => b.sum - a.sum || b.count - a.count),
+    trend,
+  });
 });
 
-// --- Telegram link ---
-// Generate QR code for bot link
-app.get("/api/telegram/qr", async (req, res) => {
-  if (!BOT_TOKEN) return res.status(400).json({ error: "Bot not configured" });
+// --- Export (CSV for Excel / Google Sheets) ---
+const STATUS_UA = {
+  pending: "Очікує",
+  confirmed: "Підтверджено",
+  done: "Був",
+  cancelled: "Скасовано",
+  no_show: "Не прийшов",
+};
+function toCsv(rows) {
+  const esc = (v) => {
+    const s = v == null ? "" : String(v);
+    return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  return "\uFEFF" + rows.map((r) => r.map(esc).join(";")).join("\r\n");
+}
+function sendCsv(res, filename, rows) {
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+  res.send(toCsv(rows));
+}
 
+app.get("/api/export/patients.csv", (req, res) => {
+  const list = patientSummaries().sort((a, b) => a.name.localeCompare(b.name, "uk"));
+  const rows = [["ПІБ", "Телефон", "Telegram", "Візитів (був)", "Сума, грн", "Скасувань/неявок", "Останній візит", "Наступний запис", "Нотатки"]];
+  for (const p of list) {
+    rows.push([
+      p.name,
+      p.phone,
+      p.has_telegram ? "так" : "ні",
+      p.visits_done,
+      p.total_spent,
+      p.missed,
+      p.last_visit ? fmtDateUA(p.last_visit) : "",
+      p.next_visit ? fmtDateUA(p.next_visit) : "",
+      p.notes,
+    ]);
+  }
+  sendCsv(res, `patients-${kyivDate()}.csv`, rows);
+});
+
+app.get("/api/export/appointments.csv", (req, res) => {
+  const list = db.prepare(`${APPT_SELECT} ORDER BY a.date, a.time_from`).all();
+  const rows = [["Дата", "Початок", "Кінець", "Пацієнт", "Телефон", "Тип візиту", "Ціна, грн", "Статус", "Коментар"]];
+  for (const a of list) {
+    rows.push([
+      fmtDateUA(a.date),
+      a.time_from,
+      a.time_to,
+      a.patient_name,
+      a.patient_phone,
+      a.visit_type,
+      a.price ? priceNum(a.price) : "",
+      STATUS_UA[a.status] || a.status,
+      a.comment,
+    ]);
+  }
+  sendCsv(res, `appointments-${kyivDate()}.csv`, rows);
+});
+
+// --- Backup / restore ---
+app.get("/api/backup", (req, res) => {
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="bakulina-backup-${kyivDate()}.json"`);
+  res.send(JSON.stringify(buildBackup(), null, 1));
+});
+
+app.post("/api/backup/telegram", async (req, res, next) => {
   try {
-    const botInfo = await bot.getMe();
-    const botLink = `https://t.me/${botInfo.username}`;
-    const qrDataUrl = await QRCode.toDataURL(botLink, { width: 400, margin: 2 });
-    res.json({ qr: qrDataUrl, link: botLink });
+    const result = await sendBackup("вручну");
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    res.json(result);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    next(err);
   }
 });
 
-// Generate patient-specific bot link
-app.get("/api/telegram/link/:patientId", async (req, res) => {
-  if (!BOT_TOKEN) return res.status(400).json({ error: "Bot not configured" });
+app.post("/api/restore", (req, res) => {
+  res.json({ ok: true, ...restoreFrom(req.body) });
+});
 
+app.get("/api/settings", (req, res) => {
+  res.json({
+    pinRequired: !!APP_PIN,
+    botEnabled: !!bot,
+    doctorConnected: !!getDoctorChatId(),
+  });
+});
+
+// --- Telegram links ---
+let botUsername = null;
+async function getBotUsername() {
+  if (!bot) throw httpError(400, "Бот не налаштований");
+  if (!botUsername) botUsername = (await bot.getMe()).username;
+  return botUsername;
+}
+
+app.get("/api/telegram/qr", async (req, res, next) => {
   try {
-    const botInfo = await bot.getMe();
-    const link = `https://t.me/${botInfo.username}?start=${req.params.patientId}`;
-    const qrDataUrl = await QRCode.toDataURL(link, { width: 300, margin: 2 });
-    res.json({ qr: qrDataUrl, link });
+    const link = `https://t.me/${await getBotUsername()}`;
+    res.json({ qr: await QRCode.toDataURL(link, { width: 400, margin: 2 }), link });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    next(err);
   }
 });
 
-// Doctor link
-app.get("/api/telegram/doctor-link", async (req, res) => {
-  if (!BOT_TOKEN) return res.status(400).json({ error: "Bot not configured" });
-
+app.get("/api/telegram/link/:patientId", async (req, res, next) => {
   try {
-    const botInfo = await bot.getMe();
-    const link = `https://t.me/${botInfo.username}?start=doctor`;
-    res.json({ link });
+    const link = `https://t.me/${await getBotUsername()}?start=${Number(req.params.patientId)}`;
+    res.json({ qr: await QRCode.toDataURL(link, { width: 300, margin: 2 }), link });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    next(err);
   }
 });
 
-// Manual reminder trigger (for testing)
+app.get("/api/telegram/doctor-link", async (req, res, next) => {
+  try {
+    res.json({ link: `https://t.me/${await getBotUsername()}?start=doctor` });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.post("/api/telegram/send-reminders", (req, res) => {
   sendReminders();
-  res.json({ ok: true, message: "Reminders check triggered" });
+  res.json({ ok: true });
 });
 
-// --- Catch-all: serve frontend ---
+app.use("/api", (req, res) => res.status(404).json({ error: "Not found" }));
+
 app.get("*", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
+});
+
+// Errors → JSON
+app.use((err, req, res, next) => {
+  const status = err.status || 500;
+  if (status >= 500) console.error(err);
+  res.status(status).json({ error: status >= 500 ? "Помилка сервера" : err.message });
 });
 
 // ──────────────────────────────────────────────
@@ -445,4 +962,5 @@ app.get("*", (req, res) => {
 // ──────────────────────────────────────────────
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
+  console.log(APP_PIN ? "PIN protection: ON" : "PIN protection: OFF (set APP_PIN to enable)");
 });

@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#6B5B7B" />
@@ -19,511 +19,576 @@
       --text: #2D2D2D;
       --text-muted: #888888;
       --border: #E8E8E8;
+      --success: #2E7D32;
       --success-bg: #E8F5E9;
       --warning-bg: #FFF3E0;
       --danger-bg: #FFEBEE;
       --danger: #E57373;
+      --tabbar-h: 62px;
+      --safe-b: env(safe-area-inset-bottom, 0px);
     }
-
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-
+    * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     body {
       font-family: 'Nunito', 'Segoe UI', sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      max-width: 430px;
-      margin: 0 auto;
-      min-height: 100vh;
+      background: var(--bg); color: var(--text);
+      max-width: 430px; margin: 0 auto; min-height: 100vh;
       -webkit-font-smoothing: antialiased;
     }
+    button { font-family: inherit; }
+    a { color: inherit; }
+    .main { padding-bottom: calc(var(--tabbar-h) + var(--safe-b) + 90px); }
 
     /* Header */
     .header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 16px 20px;
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 14px 20px; padding-top: calc(14px + env(safe-area-inset-top, 0px));
       background: linear-gradient(135deg, var(--primary) 0%, var(--primary-light) 100%);
-      color: #fff;
-      position: sticky;
-      top: 0;
-      z-index: 50;
+      color: #fff; position: sticky; top: 0; z-index: 50;
     }
     .header-left { display: flex; align-items: center; gap: 12px; }
     .logo {
-      width: 40px; height: 40px; border-radius: 12px;
-      background: rgba(255,255,255,0.2);
-      display: flex; align-items: center; justify-content: center;
-      font-size: 20px; font-weight: 700;
+      width: 40px; height: 40px; border-radius: 12px; background: rgba(255,255,255,0.2);
+      display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 700;
     }
     .header-title { font-size: 18px; font-weight: 700; }
-    .header-sub { font-size: 12px; opacity: 0.8; }
+    .header-sub { font-size: 12px; opacity: 0.85; }
     .header-actions { display: flex; gap: 8px; }
     .header-btn {
       background: rgba(255,255,255,0.2); border: none; border-radius: 10px;
-      width: 40px; height: 40px; font-size: 20px; cursor: pointer;
-      display: flex; align-items: center; justify-content: center;
-      color: #fff;
+      width: 40px; height: 40px; font-size: 19px; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; color: #fff;
     }
-    .header-btn:active { background: rgba(255,255,255,0.35); }
 
-    /* Day header */
-    .day-header {
-      display: flex; align-items: center; gap: 14px;
-      padding: 20px 20px 8px; cursor: pointer;
+    /* Tab bar */
+    .tabbar {
+      position: fixed; bottom: 0; left: 50%; transform: translateX(-50%);
+      width: 100%; max-width: 430px; z-index: 60;
+      background: #fff; border-top: 1px solid var(--border);
+      display: flex; padding-bottom: var(--safe-b);
     }
+    .tab {
+      flex: 1; height: var(--tabbar-h); border: none; background: none; cursor: pointer;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+      font-size: 12px; font-weight: 700; color: #9a9a9a;
+    }
+    .tab .tab-icon { font-size: 20px; filter: grayscale(1); opacity: .6; }
+    .tab.active { color: var(--primary); }
+    .tab.active .tab-icon { filter: none; opacity: 1; }
+
+    /* Day */
+    .day-header { display: flex; align-items: center; gap: 14px; padding: 20px 20px 8px; cursor: pointer; }
     .day-big { font-size: 42px; font-weight: 800; color: var(--primary); line-height: 1; }
     .day-week { font-size: 16px; font-weight: 700; }
     .day-month { font-size: 13px; color: var(--text-muted); }
-    .day-count {
-      margin-left: auto; font-size: 13px; color: var(--primary);
-      background: var(--primary-bg); padding: 4px 12px; border-radius: 20px; font-weight: 600;
+    .pill {
+      margin-left: auto; font-size: 13px; color: var(--primary); background: var(--primary-bg);
+      padding: 4px 12px; border-radius: 20px; font-weight: 700; white-space: nowrap;
     }
-
-    /* Day nav */
     .day-nav { display: flex; gap: 8px; padding: 8px 20px 16px; }
     .day-nav-btn {
-      flex: 1; background: var(--card); border: 1px solid var(--border);
-      border-radius: 10px; padding: 8px 0; font-size: 13px;
-      color: var(--primary); font-weight: 600; cursor: pointer;
-      font-family: inherit;
+      flex: 1; background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+      padding: 8px 0; font-size: 13px; color: var(--primary); font-weight: 700; cursor: pointer;
     }
-    .day-nav-btn:active { background: var(--primary-bg); }
 
-    /* Card */
-    .list { padding: 0 20px; padding-bottom: 90px; }
+    /* Cards */
+    .list { padding: 0 20px; }
     .card {
-      background: var(--card); border-radius: 14px; padding: 16px;
-      margin-bottom: 12px; box-shadow: 0 1px 4px rgba(0,0,0,0.06);
-      border-left: 4px solid var(--primary);
+      background: var(--card); border-radius: 14px; padding: 16px; margin-bottom: 12px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.06); border-left: 4px solid var(--primary);
     }
-    .card-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+    .card-done { border-left-color: var(--success); }
+    .card-off { opacity: .6; border-left-color: #bbb; }
+    .card-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 8px; }
     .card-time { font-size: 15px; font-weight: 700; }
     .status-badge {
-      font-size: 12px; padding: 3px 10px; border-radius: 20px;
-      cursor: pointer; font-weight: 600; border: none; font-family: inherit;
+      font-size: 12px; padding: 4px 10px; border-radius: 20px; cursor: pointer;
+      font-weight: 700; border: none; white-space: nowrap;
     }
-    .status-pending { background: var(--warning-bg); }
-    .status-confirmed { background: var(--success-bg); }
-    .status-cancelled { background: var(--danger-bg); }
-    .card-name { font-size: 16px; font-weight: 600; margin-bottom: 8px; }
+    .st-pending { background: var(--warning-bg); }
+    .st-confirmed { background: #E3F2FD; }
+    .st-done { background: var(--success-bg); color: var(--success); }
+    .st-cancelled { background: var(--danger-bg); }
+    .st-no_show { background: #ECEFF1; }
+    .card-name { font-size: 16px; font-weight: 700; margin-bottom: 8px; cursor: pointer; }
+    .card-name .arrow { color: var(--primary-light); font-weight: 800; }
     .card-meta { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; flex-wrap: wrap; }
     .type-badge {
-      font-size: 12px; padding: 3px 10px; border-radius: 8px; font-weight: 600;
+      font-size: 12px; padding: 3px 10px; border-radius: 8px; font-weight: 700;
       background: rgba(107,91,123,0.1); color: var(--primary);
     }
-    .card-price { font-size: 14px; font-weight: 700; color: var(--primary); }
-    .card-phone { font-size: 13px; color: #666; margin-bottom: 3px; }
+    .price { font-size: 14px; font-weight: 800; color: var(--primary); }
+    .card-line { font-size: 13px; color: #666; margin-bottom: 3px; }
+    .card-line a { text-decoration: none; }
+    .card-tg { font-size: 12px; color: #0088cc; margin-bottom: 3px; }
     .card-comment { font-size: 13px; color: var(--text-muted); font-style: italic; }
-    .card-telegram { font-size: 12px; color: #0088cc; margin-bottom: 3px; }
-    .card-actions { margin-top: 10px; display: flex; gap: 8px; }
-    .btn-edit {
-      background: none; border: 1px solid #ddd; border-radius: 8px;
-      padding: 6px 16px; font-size: 13px; color: var(--primary);
-      cursor: pointer; font-weight: 600; font-family: inherit;
+    .card-actions { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
+    .btn {
+      background: none; border: 1px solid #ddd; border-radius: 9px; padding: 7px 14px;
+      font-size: 13px; color: var(--primary); cursor: pointer; font-weight: 700;
     }
-    .btn-link {
-      background: none; border: 1px solid #0088cc; border-radius: 8px;
-      padding: 6px 12px; font-size: 13px; color: #0088cc;
-      cursor: pointer; font-weight: 600; font-family: inherit;
-      text-decoration: none;
-    }
+    .btn-done { border-color: var(--success); color: var(--success); }
+    .btn-done.active { background: var(--success); color: #fff; }
+    .btn-tg { border-color: #0088cc; color: #0088cc; }
+    .btn-danger { border-color: var(--danger); color: var(--danger); }
 
-    /* Empty */
     .empty { text-align: center; padding: 48px 20px; }
-    .empty-icon { font-size: 48px; margin-bottom: 12px; }
+    .empty-icon { font-size: 44px; margin-bottom: 10px; }
     .empty-text { font-size: 15px; color: var(--text-muted); }
+    .loading { text-align: center; padding: 48px; color: var(--text-muted); }
 
-    /* FAB */
     .fab {
-      position: fixed; bottom: 24px; right: 20px;
+      position: fixed; bottom: calc(var(--tabbar-h) + var(--safe-b) + 18px);
+      right: max(20px, calc(50% - 195px));
       width: 56px; height: 56px; border-radius: 50%;
       background: linear-gradient(135deg, var(--primary) 0%, var(--primary-light) 100%);
       color: #fff; font-size: 32px; border: none; cursor: pointer;
       box-shadow: 0 4px 16px rgba(107,91,123,0.4);
-      display: flex; align-items: center; justify-content: center;
-      line-height: 1; z-index: 10;
+      display: flex; align-items: center; justify-content: center; line-height: 1; z-index: 55;
     }
-    .fab:active { transform: scale(0.95); }
 
     /* Calendar */
     .calendar { padding: 16px 20px; background: var(--card); border-bottom: 1px solid #eee; }
     .cal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
-    .cal-nav {
-      background: none; border: none; font-size: 24px; cursor: pointer;
-      color: var(--primary); padding: 4px 12px;
-    }
+    .cal-nav { background: none; border: none; font-size: 26px; cursor: pointer; color: var(--primary); padding: 2px 12px; }
     .cal-title { font-size: 17px; font-weight: 700; }
-    .cal-days { display: grid; grid-template-columns: repeat(7, 1fr); margin-bottom: 8px; }
-    .cal-day-label { text-align: center; font-size: 12px; font-weight: 600; color: #999; padding: 4px; }
-    .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+    .cal-days, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); }
+    .cal-days { margin-bottom: 8px; }
+    .cal-grid { gap: 2px; }
+    .cal-day-label { text-align: center; font-size: 12px; font-weight: 700; color: #999; padding: 4px; }
     .cal-cell {
       text-align: center; padding: 8px 0; border-radius: 10px; font-size: 14px;
-      display: flex; flex-direction: column; align-items: center; gap: 3px;
-      min-height: 36px; cursor: pointer;
+      display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 38px; cursor: pointer;
     }
-    .cal-cell-selected { background: var(--primary); color: #fff; font-weight: 700; }
-    .cal-cell-today { background: var(--primary-bg); font-weight: 700; color: var(--primary); }
+    .cal-cell.sel { background: var(--primary); color: #fff; font-weight: 700; }
+    .cal-cell.today { background: var(--primary-bg); font-weight: 800; color: var(--primary); }
     .cal-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--primary); }
-    .cal-cell-selected .cal-dot { background: #fff; }
+    .cal-cell.sel .cal-dot { background: #fff; }
+
+    /* Patients */
+    .section-head { padding: 16px 20px 8px; }
+    .search { margin-bottom: 10px; }
+    .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+    .chip {
+      border: 1px solid var(--border); background: #fff; border-radius: 20px; padding: 6px 12px;
+      font-size: 13px; font-weight: 700; color: #777; cursor: pointer;
+    }
+    .chip.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .count-line { padding: 4px 20px 10px; font-size: 13px; color: var(--text-muted); }
+    .p-row {
+      background: var(--card); border-radius: 14px; padding: 14px 16px; margin-bottom: 10px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.06); cursor: pointer;
+    }
+    .p-row-top { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+    .p-name { font-size: 16px; font-weight: 700; }
+    .p-sum { font-size: 14px; font-weight: 800; color: var(--primary); white-space: nowrap; }
+    .p-sub { font-size: 13px; color: var(--text-muted); margin-top: 4px; }
+    .p-next { display: inline-block; margin-top: 6px; font-size: 12px; font-weight: 700; color: var(--success); background: var(--success-bg); padding: 2px 8px; border-radius: 8px; }
+
+    /* Patient card */
+    .pc-head { margin-bottom: 14px; }
+    .pc-name { font-size: 21px; font-weight: 800; line-height: 1.2; }
+    .pc-contacts { margin-top: 6px; font-size: 14px; color: #555; display: flex; flex-direction: column; gap: 4px; }
+    .pc-contacts a { color: var(--primary); font-weight: 700; text-decoration: none; }
+    .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0; }
+    .tiles.three { grid-template-columns: 1fr 1fr 1fr; }
+    .tile { background: var(--primary-bg); border-radius: 12px; padding: 12px; }
+    .tile-val { font-size: 19px; font-weight: 800; color: var(--primary); line-height: 1.2; }
+    .tile-lbl { font-size: 12px; color: #777; margin-top: 2px; }
+    .tile.green { background: var(--success-bg); }
+    .tile.green .tile-val { color: var(--success); }
+    .block-title { font-size: 15px; font-weight: 800; margin: 18px 0 8px; display: flex; justify-content: space-between; align-items: center; }
+    .proc-row, .hist-row {
+      display: flex; justify-content: space-between; gap: 10px; padding: 10px 0;
+      border-bottom: 1px solid #f0f0f0; font-size: 14px;
+    }
+    .proc-row:last-child, .hist-row:last-child { border-bottom: none; }
+    .proc-name { font-weight: 700; }
+    .proc-meta { color: var(--text-muted); font-size: 12px; }
+    .hist-row { cursor: pointer; align-items: center; }
+    .hist-date { font-weight: 700; }
+    .hist-type { color: #666; font-size: 13px; }
+    .hist-right { text-align: right; white-space: nowrap; }
+    .hist-right .status-badge { font-size: 11px; padding: 2px 8px; }
+    .muted { color: var(--text-muted); font-size: 13px; }
+    .action-list { display: flex; flex-direction: column; gap: 8px; margin-top: 18px; }
+    .action-list .btn { padding: 11px 14px; text-align: left; font-size: 14px; }
+
+    /* Stats */
+    .month-nav { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px 4px; }
+    .month-nav .cal-title { font-size: 18px; }
+    .stats-wrap { padding: 0 20px; }
+    .warn-box { background: var(--warning-bg); border-radius: 14px; padding: 14px; margin: 6px 0 14px; }
+    .warn-title { font-weight: 800; font-size: 14px; margin-bottom: 8px; }
+    .warn-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid rgba(0,0,0,.06); font-size: 13px; }
+    .warn-row .btn { padding: 5px 10px; font-size: 12px; }
+    .bars { display: flex; align-items: flex-end; gap: 8px; height: 130px; padding: 8px 0 0; }
+    .bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 4px; }
+    .bar { width: 100%; background: var(--primary-light); border-radius: 6px 6px 0 0; min-height: 3px; }
+    .bar-col.cur .bar { background: var(--primary); }
+    .bar-lbl { font-size: 11px; color: #888; }
+    .bar-val { font-size: 10px; color: #666; font-weight: 700; white-space: nowrap; }
+    .panel { background: var(--card); border-radius: 14px; padding: 14px 16px; box-shadow: 0 1px 4px rgba(0,0,0,0.06); margin-bottom: 12px; }
 
     /* Modal */
     .modal-overlay {
-      position: fixed; top: 0; left: 0; right: 0; bottom: 0;
-      background: rgba(0,0,0,0.4); z-index: 100;
+      position: fixed; inset: 0; background: rgba(0,0,0,0.4); z-index: 100;
       display: flex; align-items: flex-end; justify-content: center;
     }
     .modal-card {
-      background: #fff; border-radius: 20px 20px 0 0;
-      padding: 24px 20px 32px; width: 100%; max-width: 430px;
-      max-height: 90vh; overflow-y: auto;
+      background: #fff; border-radius: 20px 20px 0 0; padding: 22px 20px calc(28px + var(--safe-b));
+      width: 100%; max-width: 430px; max-height: 92vh; overflow-y: auto; -webkit-overflow-scrolling: touch;
     }
-    .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
-    .modal-title { font-size: 18px; font-weight: 700; }
+    .modal-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 16px; }
+    .modal-title { font-size: 18px; font-weight: 800; }
     .modal-close {
-      background: #f5f5f5; border: none; border-radius: 50%;
-      width: 32px; height: 32px; font-size: 16px; cursor: pointer;
-      display: flex; align-items: center; justify-content: center;
+      background: #f2f2f2; border: none; border-radius: 50%; width: 32px; height: 32px; flex-shrink: 0;
+      font-size: 15px; cursor: pointer; display: flex; align-items: center; justify-content: center;
     }
+    .sheet-option {
+      width: 100%; text-align: left; border: none; background: #f7f7f7; border-radius: 12px;
+      padding: 14px 16px; font-size: 15px; font-weight: 700; margin-bottom: 8px; cursor: pointer;
+    }
+    .sheet-option.current { outline: 2px solid var(--primary-light); }
 
     /* Form */
-    .form-label { font-size: 13px; font-weight: 600; color: #666; margin-bottom: 4px; display: block; margin-top: 12px; }
+    .form-label { font-size: 13px; font-weight: 700; color: #666; margin: 12px 0 4px; display: block; }
     .form-input {
-      width: 100%; padding: 10px 14px; border: 2px solid var(--border);
-      border-radius: 10px; font-size: 15px; outline: none;
-      font-family: inherit; transition: border-color 0.2s;
+      width: 100%; padding: 11px 14px; border: 2px solid var(--border); border-radius: 10px;
+      font-size: 16px; outline: none; font-family: inherit; background: #fff; color: var(--text);
     }
     .form-input:focus { border-color: var(--primary-light); }
+    textarea.form-input { min-height: 80px; resize: vertical; }
     .form-row { display: flex; gap: 12px; }
-    .form-half { flex: 1; }
-
+    .form-row > div { flex: 1; min-width: 0; }
     .btn-save {
-      width: 100%; padding: 14px;
+      width: 100%; padding: 14px; border: none; border-radius: 12px; cursor: pointer; margin-top: 18px;
       background: linear-gradient(135deg, var(--primary) 0%, var(--primary-light) 100%);
-      color: #fff; border: none; border-radius: 12px;
-      font-size: 16px; font-weight: 700; cursor: pointer; margin-top: 20px;
-      font-family: inherit;
+      color: #fff; font-size: 16px; font-weight: 800;
     }
-    .btn-save:active { opacity: 0.9; }
+    .btn-save:disabled { opacity: .6; }
     .btn-delete {
-      width: 100%; padding: 12px; background: none;
-      color: var(--danger); border: 1px solid var(--danger);
-      border-radius: 12px; font-size: 14px; font-weight: 600;
-      cursor: pointer; margin-top: 10px; font-family: inherit;
+      width: 100%; padding: 12px; background: none; color: var(--danger); border: 1px solid var(--danger);
+      border-radius: 12px; font-size: 14px; font-weight: 700; cursor: pointer; margin-top: 10px;
     }
-
-    /* Patient suggestions */
-    .suggestions {
-      border: 1px solid var(--border); border-radius: 10px;
-      margin-top: 4px; max-height: 150px; overflow-y: auto;
-      background: var(--card);
-    }
-    .suggestion-item {
-      padding: 10px 14px; cursor: pointer; border-bottom: 1px solid #f5f5f5;
-      font-size: 14px;
-    }
+    .suggestions { border: 1px solid var(--border); border-radius: 10px; margin-top: 4px; max-height: 190px; overflow-y: auto; background: #fff; }
+    .suggestion-item { padding: 10px 14px; cursor: pointer; border-bottom: 1px solid #f3f3f3; font-size: 14px; }
     .suggestion-item:last-child { border-bottom: none; }
-    .suggestion-item:active { background: var(--primary-bg); }
-    .suggestion-name { font-weight: 600; }
+    .suggestion-name { font-weight: 700; }
     .suggestion-phone { font-size: 12px; color: var(--text-muted); }
+    .hint { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
+    .linked { font-size: 12px; color: var(--success); font-weight: 700; margin-top: 4px; }
 
-    /* QR Modal */
-    .qr-container { text-align: center; padding: 20px; }
-    .qr-container img { max-width: 250px; border-radius: 12px; }
-    .qr-link {
-      display: block; margin-top: 12px; color: #0088cc;
-      font-size: 14px; word-break: break-all;
-    }
-    .btn-copy {
-      margin-top: 12px; padding: 10px 24px;
-      background: var(--primary-bg); border: none; border-radius: 10px;
-      color: var(--primary); font-weight: 600; cursor: pointer;
-      font-family: inherit; font-size: 14px;
-    }
+    /* QR */
+    .qr-container { text-align: center; padding: 10px 10px 0; }
+    .qr-container img { max-width: 240px; width: 100%; border-radius: 12px; }
+    .qr-link { display: block; margin-top: 12px; color: #0088cc; font-size: 14px; word-break: break-all; }
 
-    /* Toast */
+    /* Settings */
+    .set-section { margin-bottom: 18px; }
+    .set-title { font-size: 13px; font-weight: 800; color: #777; text-transform: uppercase; letter-spacing: .03em; margin-bottom: 8px; }
+    .set-note { font-size: 13px; color: #666; background: #f6f6f6; border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+    .set-note.ok { background: var(--success-bg); color: var(--success); }
+    .set-note.bad { background: var(--danger-bg); color: #b23b3b; }
+
+    /* Login */
+    .login { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 30px; gap: 12px; text-align: center; }
+    .login .logo { width: 72px; height: 72px; border-radius: 20px; font-size: 36px; background: var(--primary); color: #fff; }
+    .login h1 { font-size: 24px; margin-top: 6px; }
+    .login p { color: var(--text-muted); }
+    .login .form-input { text-align: center; font-size: 24px; letter-spacing: .3em; max-width: 240px; }
+    .login .btn-save { max-width: 240px; margin-top: 6px; }
+
     .toast {
-      position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%);
-      background: #333; color: #fff; padding: 10px 20px; border-radius: 10px;
-      font-size: 14px; z-index: 200; opacity: 0; transition: opacity 0.3s;
-      pointer-events: none;
+      position: fixed; bottom: calc(var(--tabbar-h) + var(--safe-b) + 90px); left: 50%; transform: translateX(-50%);
+      background: #333; color: #fff; padding: 10px 18px; border-radius: 10px; font-size: 14px;
+      z-index: 300; opacity: 0; transition: opacity .25s; pointer-events: none; max-width: 90%; text-align: center;
     }
     .toast.show { opacity: 1; }
 
-    /* Loading */
-    .loading { text-align: center; padding: 40px; color: var(--text-muted); }
-
-    @media (min-width: 431px) {
-      body { border-left: 1px solid #eee; border-right: 1px solid #eee; }
-    }
+    @media (min-width: 431px) { body { border-left: 1px solid #eee; border-right: 1px solid #eee; } }
   </style>
 </head>
 <body>
 
 <div id="app"></div>
 <div id="toast" class="toast"></div>
+<input type="file" id="restore-file" accept=".json,application/json" style="display:none" onchange="onRestoreFile(this)" />
 
 <script>
-// ─── State ───
-const state = {
-  selectedDate: new Date(),
-  appointments: [],
-  monthDays: {},
-  view: 'day', // day | calendar
-  modal: null, // null | 'form' | 'qr' | 'patient-qr'
-  editAppt: null,
-  patients: [],
-  suggestions: [],
-  qrData: null,
-  loading: false,
-};
-
+// ─── Constants ───
 const DAYS_UA = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'];
 const MONTHS_UA = ['Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень',
   'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень'];
+const MONTHS_SHORT = ['січ', 'лют', 'бер', 'кві', 'тра', 'чер', 'лип', 'сер', 'вер', 'жов', 'лис', 'гру'];
 const STATUS = {
-  pending: { icon: '⏳', label: 'Очікує', cls: 'status-pending' },
-  confirmed: { icon: '✅', label: 'Підтверджено', cls: 'status-confirmed' },
-  cancelled: { icon: '❌', label: 'Скасовано', cls: 'status-cancelled' },
+  pending:   { icon: '⏳', label: 'Очікує' },
+  confirmed: { icon: '👍', label: 'Підтвердив' },
+  done:      { icon: '✅', label: 'Був' },
+  cancelled: { icon: '❌', label: 'Скасовано' },
+  no_show:   { icon: '🚫', label: 'Не прийшов' },
+};
+const STATUS_ORDER = ['pending', 'confirmed', 'done', 'cancelled', 'no_show'];
+
+// ─── State ───
+const state = {
+  authed: null,
+  pinRequired: false,
+  tab: 'day',              // day | patients | stats
+  calendarOpen: false,
+  calMonth: null,          // Date (1st of month shown in calendar)
+  selectedDate: new Date(),
+  appointments: [],
+  monthDays: {},
+  patients: null,
+  patientQuery: '',
+  patientSort: 'name',
+  patient: null,           // detail data for card
+  patientEdit: false,
+  statsMonth: null,        // 'YYYY-MM'
+  stats: null,
+  settings: null,
+  modal: null,             // form | status | patient | merge | qr | settings
+  form: null,              // { appt, prefill, origName, origId }
+  statusTarget: null,
+  qrData: null,
+  qrTitle: '',
+  busy: false,
 };
 
+// ─── Helpers ───
 const fmt2 = n => String(n).padStart(2, '0');
-const dateKey = d => `${d.getFullYear()}-${fmt2(d.getMonth()+1)}-${fmt2(d.getDate())}`;
-const todayKey = dateKey(new Date());
-
-// ─── API ───
-const api = {
-  async get(url) { const r = await fetch(url); return r.json(); },
-  async post(url, data) {
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
-    return r.json();
-  },
-  async put(url, data) {
-    const r = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
-    return r.json();
-  },
-  async patch(url, data) {
-    const r = await fetch(url, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
-    return r.json();
-  },
-  async del(url) {
-    const r = await fetch(url, { method: 'DELETE' });
-    return r.json();
-  },
+const dateKey = d => `${d.getFullYear()}-${fmt2(d.getMonth() + 1)}-${fmt2(d.getDate())}`;
+const parseYmd = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const todayKey = () => dateKey(new Date());
+const fmtDate = s => { if (!s) return '—'; const [y, m, d] = s.split('-'); return `${d}.${m}.${y}`; };
+const fmtDateShort = s => { if (!s) return '—'; const d = parseYmd(s); return `${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}`; };
+const money = n => `${new Intl.NumberFormat('uk-UA').format(Math.round(Number(n) || 0))} грн`;
+const priceNum = p => { const n = parseFloat(String(p ?? '').replace(/\s/g, '').replace(',', '.')); return isFinite(n) ? n : 0; };
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const plural = (n, one, few, many) => {
+  const m10 = n % 10, m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return few;
+  return many;
 };
-
-// ─── Data loading ───
-async function loadDayAppointments() {
-  const key = dateKey(state.selectedDate);
-  state.appointments = await api.get(`/api/appointments?date=${key}`);
-  render();
-}
-
-async function loadMonthDays() {
-  const y = state.selectedDate.getFullYear();
-  const m = state.selectedDate.getMonth() + 1;
-  const days = await api.get(`/api/appointments/month?year=${y}&month=${m}`);
-  state.monthDays = {};
-  days.forEach(d => { state.monthDays[d.date] = d.count; });
-  render();
-}
-
-let searchTimeout = null;
-async function searchPatients(query) {
-  clearTimeout(searchTimeout);
-  if (query.length < 2) {
-    state.suggestions = [];
-    const el = document.getElementById('suggestions-box');
-    if (el) el.innerHTML = '';
-    return;
-  }
-  searchTimeout = setTimeout(async () => {
-    state.suggestions = await api.get(`/api/patients/search?q=${encodeURIComponent(query)}`);
-    const el = document.getElementById('suggestions-box');
-    if (el) {
-      if (state.suggestions.length > 0) {
-        el.style.display = 'block';
-        el.innerHTML = state.suggestions.map(s =>
-          `<div class="suggestion-item" onclick="selectPatient(${s.id}, '${s.name.replace(/'/g, "\\'")}', '${(s.phone || '').replace(/'/g, "\\'")}')">
-            <div class="suggestion-name">${s.name}</div>
-            ${s.phone ? `<div class="suggestion-phone">${s.phone}</div>` : ''}
-          </div>`
-        ).join('');
-      } else {
-        el.innerHTML = '';
-        el.style.display = 'none';
-      }
-    }
-  }, 300);
-}
-
-// ─── Actions ───
-async function changeStatus(id, newStatus) {
-  await api.patch(`/api/appointments/${id}/status`, { status: newStatus });
-  await loadDayAppointments();
-  toast(STATUS[newStatus].icon + ' ' + STATUS[newStatus].label);
-}
-
-async function deleteAppointment(id) {
-  if (!confirm('Видалити цей запис?')) return;
-  await api.del(`/api/appointments/${id}`);
-  state.modal = null;
-  state.editAppt = null;
-  await loadDayAppointments();
-  await loadMonthDays();
-  toast('Запис видалено');
-}
-
-async function saveAppointment(formData) {
-  const key = dateKey(state.selectedDate);
-  let patientId = formData.patient_id;
-
-  // Create new patient if needed
-  if (!patientId) {
-    const patient = await api.post('/api/patients', {
-      name: formData.patientName,
-      phone: formData.phone,
-    });
-    patientId = patient.id;
-  } else {
-    // Update patient info
-    await api.put(`/api/patients/${patientId}`, {
-      name: formData.patientName,
-      phone: formData.phone,
-    });
-  }
-
-  if (formData.id) {
-    // Update existing
-    await api.put(`/api/appointments/${formData.id}`, {
-      date: key,
-      time_from: formData.timeFrom,
-      time_to: formData.timeTo,
-      visit_type: formData.visitType,
-      price: formData.price,
-      comment: formData.comment,
-      status: formData.status || 'pending',
-    });
-    toast('Запис оновлено');
-  } else {
-    // Create new
-    await api.post('/api/appointments', {
-      patient_id: patientId,
-      date: key,
-      time_from: formData.timeFrom,
-      time_to: formData.timeTo,
-      visit_type: formData.visitType,
-      price: formData.price,
-      comment: formData.comment,
-    });
-    toast('Запис додано');
-  }
-
-  state.modal = null;
-  state.editAppt = null;
-  await loadDayAppointments();
-  await loadMonthDays();
-}
-
-async function showBotQR() {
-  state.qrData = await api.get('/api/telegram/qr');
-  state.modal = 'qr';
-  render();
-}
-
-async function showPatientQR(patientId) {
-  state.qrData = await api.get(`/api/telegram/link/${patientId}`);
-  state.modal = 'patient-qr';
-  render();
-}
+const $ = id => document.getElementById(id);
 
 function toast(msg) {
-  const el = document.getElementById('toast');
+  const el = $('toast');
   el.textContent = msg;
   el.classList.add('show');
-  setTimeout(() => el.classList.remove('show'), 2000);
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('show'), 2200);
 }
 
-// ─── Navigate ───
+// ─── API ───
+async function request(method, url, body) {
+  const opts = { method, credentials: 'same-origin', headers: {} };
+  if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+  const r = await fetch(url, opts);
+  if (r.status === 401 && url !== '/api/login') {
+    state.authed = false; state.modal = null; render();
+    throw new Error('unauthorized');
+  }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || 'Помилка');
+  return data;
+}
+const api = {
+  get: u => request('GET', u),
+  post: (u, b) => request('POST', u, b ?? {}),
+  put: (u, b) => request('PUT', u, b),
+  patch: (u, b) => request('PATCH', u, b),
+  del: u => request('DELETE', u),
+};
+async function run(fn) {
+  try { await fn(); }
+  catch (e) { if (e.message !== 'unauthorized') toast(e.message || 'Помилка'); }
+}
+
+// ─── Auth ───
+async function init() {
+  try {
+    const a = await (await fetch('/api/auth', { credentials: 'same-origin' })).json();
+    state.pinRequired = a.pinRequired;
+    state.authed = a.authed;
+  } catch { state.authed = false; }
+  render();
+  if (state.authed) loadAll();
+}
+async function doLogin() {
+  const pin = $('pin').value.trim();
+  if (!pin) return;
+  try {
+    await request('POST', '/api/login', { pin });
+    state.authed = true;
+    render();
+    loadAll();
+  } catch (e) {
+    toast(e.message);
+    $('pin').value = '';
+    $('pin').focus();
+  }
+}
+async function doLogout() {
+  await run(async () => { await api.post('/api/logout'); });
+  state.authed = false; state.modal = null; render();
+}
+function loadAll() { run(loadDay); run(loadMonthDays); }
+
+// ─── Loaders ───
+async function loadDay() {
+  state.appointments = await api.get(`/api/appointments?date=${dateKey(state.selectedDate)}`);
+  if (state.tab === 'day') render();
+}
+async function loadMonthDays() {
+  const d = state.calMonth || state.selectedDate;
+  const days = await api.get(`/api/appointments/month?year=${d.getFullYear()}&month=${d.getMonth() + 1}`);
+  state.monthDays = {};
+  days.forEach(x => { state.monthDays[x.date] = x.count; });
+  if (state.tab === 'day' && state.calendarOpen) render();
+}
+async function loadPatients() {
+  state.patients = await api.get(`/api/patients?q=${encodeURIComponent(state.patientQuery)}&sort=${state.patientSort}`);
+  if (state.tab === 'patients') renderPatientsList();
+}
+async function loadPatient(id) {
+  state.patient = await api.get(`/api/patients/${id}`);
+  if (state.modal === 'patient') render();
+}
+async function loadStats() {
+  state.stats = await api.get(`/api/stats?month=${state.statsMonth}`);
+  if (state.tab === 'stats') render();
+}
+async function refreshAfterChange() {
+  await loadDay();
+  loadMonthDays().catch(() => {});
+  if (state.tab === 'patients') loadPatients().catch(() => {});
+  if (state.tab === 'stats') loadStats().catch(() => {});
+  if (state.modal === 'patient' && state.patient) loadPatient(state.patient.patient.id).catch(() => {});
+}
+
+// ─── Navigation ───
+function setTab(tab) {
+  state.tab = tab;
+  state.calendarOpen = false;
+  if (tab === 'patients') { state.patients = null; run(loadPatients); }
+  if (tab === 'stats') {
+    if (!state.statsMonth) state.statsMonth = todayKey().slice(0, 7);
+    state.stats = null; run(loadStats);
+  }
+  if (tab === 'day') run(loadDay);
+  render();
+  window.scrollTo(0, 0);
+}
 function goDay(offset) {
   const d = new Date(state.selectedDate);
   d.setDate(d.getDate() + offset);
   state.selectedDate = d;
-  loadDayAppointments();
-  loadMonthDays();
+  run(loadDay);
+}
+function goToday() { state.selectedDate = new Date(); run(loadDay); }
+function goToDate(ymd) {
+  state.selectedDate = parseYmd(ymd);
+  state.modal = null;
+  setTab('day');
+}
+function toggleCalendar() {
+  state.calendarOpen = !state.calendarOpen;
+  state.calMonth = new Date(state.selectedDate.getFullYear(), state.selectedDate.getMonth(), 1);
+  if (state.calendarOpen) run(loadMonthDays);
+  render();
+}
+function calShift(delta) {
+  state.calMonth = new Date(state.calMonth.getFullYear(), state.calMonth.getMonth() + delta, 1);
+  run(loadMonthDays);
+  render();
+}
+function selectDate(ymd) {
+  state.selectedDate = parseYmd(ymd);
+  state.calendarOpen = false;
+  render();
+  run(loadDay);
+}
+function closeModal() {
+  state.modal = null;
+  state.form = null;
+  state.patientEdit = false;
+  render();
 }
 
-function goToday() {
-  state.selectedDate = new Date();
-  loadDayAppointments();
-  loadMonthDays();
-}
-
-function selectDate(year, month, day) {
-  state.selectedDate = new Date(year, month, day);
-  state.view = 'day';
-  loadDayAppointments();
-  loadMonthDays();
-}
-
-// ─── Render ───
+// ─── Render root ───
 function render() {
-  const app = document.getElementById('app');
-  app.innerHTML = renderHeader() +
-    (state.view === 'calendar' ? renderCalendar() : renderDayView()) +
-    (state.modal === 'form' ? renderForm() : '') +
-    (state.modal === 'qr' || state.modal === 'patient-qr' ? renderQRModal() : '');
+  const app = $('app');
+  if (state.authed === null) { app.innerHTML = '<div class="loading">Завантаження…</div>'; return; }
+  if (!state.authed) { app.innerHTML = renderLogin(); setTimeout(() => $('pin') && $('pin').focus(), 60); return; }
+
+  let body;
+  if (state.tab === 'day') body = state.calendarOpen ? renderCalendar() : renderDayView();
+  else if (state.tab === 'patients') body = renderPatientsView();
+  else body = renderStatsView();
+
+  app.innerHTML = renderHeader() + `<main class="main">${body}</main>` + renderTabbar() + renderModal();
+  if (state.tab === 'patients') renderPatientsList();
+}
+
+function renderLogin() {
+  return `
+    <div class="login">
+      <div class="logo">B</div>
+      <h1>Bakulina Ortho</h1>
+      <p>Введіть PIN-код</p>
+      <input id="pin" class="form-input" type="password" inputmode="numeric" autocomplete="current-password"
+        onkeydown="if(event.key==='Enter')doLogin()" />
+      <button class="btn-save" onclick="doLogin()">Увійти</button>
+    </div>`;
 }
 
 function renderHeader() {
+  const sub = { day: 'Запис пацієнтів', patients: 'Пацієнти', stats: 'Статистика' }[state.tab];
   return `
     <div class="header">
       <div class="header-left">
         <div class="logo">B</div>
-        <div>
-          <div class="header-title">Bakulina Ortho</div>
-          <div class="header-sub">Запис пацієнтів</div>
-        </div>
+        <div><div class="header-title">Bakulina Ortho</div><div class="header-sub">${sub}</div></div>
       </div>
       <div class="header-actions">
+        ${state.tab === 'day' ? `<button class="header-btn" onclick="toggleCalendar()" title="Календар">${state.calendarOpen ? '📋' : '📅'}</button>` : ''}
         <button class="header-btn" onclick="showBotQR()" title="QR бота">🤖</button>
-        <button class="header-btn" onclick="state.view = state.view === 'day' ? 'calendar' : 'day'; render()">
-          ${state.view === 'day' ? '📅' : '📋'}
-        </button>
+        <button class="header-btn" onclick="openSettings()" title="Налаштування">⚙️</button>
       </div>
     </div>`;
 }
 
+function renderTabbar() {
+  const tabs = [['day', '📋', 'Записи'], ['patients', '👥', 'Пацієнти'], ['stats', '📊', 'Статистика']];
+  return `<nav class="tabbar">${tabs.map(([k, i, l]) =>
+    `<button class="tab ${state.tab === k ? 'active' : ''}" onclick="setTab('${k}')"><span class="tab-icon">${i}</span>${l}</button>`
+  ).join('')}</nav>`;
+}
+
+// ─── Day view ───
 function renderCalendar() {
-  const d = state.selectedDate;
-  const year = d.getFullYear();
-  const month = d.getMonth();
-  const firstDay = new Date(year, month, 1);
-  let startDay = firstDay.getDay() - 1;
+  const cm = state.calMonth;
+  const year = cm.getFullYear(), month = cm.getMonth();
+  let startDay = new Date(year, month, 1).getDay() - 1;
   if (startDay < 0) startDay = 6;
   const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const selKey = dateKey(d);
+  const selKey = dateKey(state.selectedDate), tKey = todayKey();
 
   let cells = '';
   for (let i = 0; i < startDay; i++) cells += '<div class="cal-cell"></div>';
   for (let day = 1; day <= daysInMonth; day++) {
-    const dk = `${year}-${fmt2(month+1)}-${fmt2(day)}`;
-    const isSel = dk === selKey;
-    const isToday = dk === todayKey;
-    const hasAppts = state.monthDays[dk] > 0;
-    const cls = isSel ? 'cal-cell cal-cell-selected' : isToday ? 'cal-cell cal-cell-today' : 'cal-cell';
-    cells += `<div class="${cls}" onclick="selectDate(${year},${month},${day})">
-      <span>${day}</span>
-      ${hasAppts ? '<div class="cal-dot"></div>' : ''}
-    </div>`;
+    const dk = `${year}-${fmt2(month + 1)}-${fmt2(day)}`;
+    const cls = dk === selKey ? 'sel' : dk === tKey ? 'today' : '';
+    cells += `<div class="cal-cell ${cls}" onclick="selectDate('${dk}')"><span>${day}</span>${state.monthDays[dk] ? '<div class="cal-dot"></div>' : ''}</div>`;
   }
-
   return `
     <div class="calendar">
       <div class="cal-header">
-        <button class="cal-nav" onclick="state.selectedDate = new Date(${year},${month-1},1); loadMonthDays(); render()">‹</button>
+        <button class="cal-nav" onclick="calShift(-1)">‹</button>
         <span class="cal-title">${MONTHS_UA[month]} ${year}</span>
-        <button class="cal-nav" onclick="state.selectedDate = new Date(${year},${month+1},1); loadMonthDays(); render()">›</button>
+        <button class="cal-nav" onclick="calShift(1)">›</button>
       </div>
       <div class="cal-days">${DAYS_UA.map(d => `<div class="cal-day-label">${d}</div>`).join('')}</div>
       <div class="cal-grid">${cells}</div>
@@ -532,27 +597,21 @@ function renderCalendar() {
 
 function renderDayView() {
   const d = state.selectedDate;
-  const dayOfWeek = DAYS_UA[(d.getDay() + 6) % 7];
-  const dayNum = d.getDate();
-  const monthName = MONTHS_UA[d.getMonth()];
-  const count = state.appointments.length;
-  const countLabel = count === 1 ? 'запис' : count < 5 ? 'записи' : 'записів';
-
-  let cards = '';
-  if (count === 0) {
-    cards = `<div class="empty"><div class="empty-icon">📭</div><div class="empty-text">Немає записів на цей день</div></div>`;
-  } else {
-    cards = state.appointments.map(a => renderCard(a)).join('');
-  }
+  const list = state.appointments;
+  const active = list.filter(a => a.status !== 'cancelled' && a.status !== 'no_show').length;
+  const dayRevenue = list.filter(a => a.status === 'done').reduce((s, a) => s + priceNum(a.price), 0);
+  const cards = list.length
+    ? list.map(renderCard).join('')
+    : `<div class="empty"><div class="empty-icon">📭</div><div class="empty-text">Немає записів на цей день</div></div>`;
 
   return `
-    <div class="day-header" onclick="state.view = 'calendar'; loadMonthDays(); render()">
-      <div class="day-big">${dayNum}</div>
+    <div class="day-header" onclick="toggleCalendar()">
+      <div class="day-big">${d.getDate()}</div>
       <div>
-        <div class="day-week">${dayOfWeek}</div>
-        <div class="day-month">${monthName} ${d.getFullYear()}</div>
+        <div class="day-week">${DAYS_UA[(d.getDay() + 6) % 7]}</div>
+        <div class="day-month">${MONTHS_UA[d.getMonth()]} ${d.getFullYear()}</div>
       </div>
-      <div class="day-count">${count} ${countLabel}</div>
+      <div class="pill">${active} ${plural(active, 'запис', 'записи', 'записів')}${dayRevenue ? ` · ${money(dayRevenue)}` : ''}</div>
     </div>
     <div class="day-nav">
       <button class="day-nav-btn" onclick="goDay(-1)">← Вчора</button>
@@ -560,161 +619,655 @@ function renderDayView() {
       <button class="day-nav-btn" onclick="goDay(1)">Завтра →</button>
     </div>
     <div class="list">${cards}</div>
-    <button class="fab" onclick="state.editAppt = null; state.modal = 'form'; state.suggestions = []; render()">+</button>`;
+    <button class="fab" onclick="openForm()">+</button>`;
 }
 
 function renderCard(a) {
   const st = STATUS[a.status] || STATUS.pending;
-  const nextStatus = a.status === 'pending' ? 'confirmed' : a.status === 'confirmed' ? 'cancelled' : 'pending';
-  const hasTelegram = !!a.patient_telegram;
-
+  const isDone = a.status === 'done';
+  const off = a.status === 'cancelled' || a.status === 'no_show';
   return `
-    <div class="card">
+    <div class="card ${isDone ? 'card-done' : ''} ${off ? 'card-off' : ''}">
       <div class="card-top">
-        <div class="card-time">${a.time_from} — ${a.time_to}</div>
-        <button class="status-badge ${st.cls}" onclick="changeStatus(${a.id}, '${nextStatus}')">
-          ${st.icon} ${st.label}
-        </button>
+        <div class="card-time">${esc(a.time_from)} — ${esc(a.time_to)}</div>
+        <button class="status-badge st-${a.status}" onclick="openStatus(${a.id})">${st.icon} ${st.label}</button>
       </div>
-      <div class="card-name">${a.patient_name}</div>
+      <div class="card-name" onclick="openPatient(${a.patient_id})">${esc(a.patient_name)} <span class="arrow">›</span></div>
       <div class="card-meta">
-        ${a.visit_type ? `<span class="type-badge">${a.visit_type}</span>` : ''}
-        ${a.price ? `<span class="card-price">${a.price} грн</span>` : ''}
+        ${a.visit_type ? `<span class="type-badge">${esc(a.visit_type)}</span>` : ''}
+        ${a.price ? `<span class="price">${money(priceNum(a.price))}</span>` : ''}
       </div>
-      ${a.patient_phone ? `<div class="card-phone">📞 ${a.patient_phone}</div>` : ''}
-      ${hasTelegram ? `<div class="card-telegram">✈️ Telegram підключено</div>` : ''}
-      ${a.comment ? `<div class="card-comment">💬 ${a.comment}</div>` : ''}
+      ${a.patient_phone ? `<div class="card-line">📞 <a href="tel:${esc(a.patient_phone)}">${esc(a.patient_phone)}</a></div>` : ''}
+      ${a.has_telegram ? `<div class="card-tg">✈️ Telegram підключено</div>` : ''}
+      ${a.comment ? `<div class="card-comment">💬 ${esc(a.comment)}</div>` : ''}
       <div class="card-actions">
-        <button class="btn-edit" onclick='editAppt(${JSON.stringify(a).replace(/'/g, "\\'")})'>Редагувати</button>
-        ${!hasTelegram ? `<button class="btn-link" onclick="showPatientQR(${a.patient_id})">📲 Telegram</button>` : ''}
+        ${off ? '' : `<button class="btn btn-done ${isDone ? 'active' : ''}" onclick="toggleDone(${a.id})">${isDone ? '✓ Був' : 'Був ✓'}</button>`}
+        <button class="btn" onclick="openForm(${a.id})">Редагувати</button>
+        ${!a.has_telegram ? `<button class="btn btn-tg" onclick="showPatientQR(${a.patient_id})">📲 Telegram</button>` : ''}
       </div>
     </div>`;
 }
 
-function editAppt(a) {
-  state.editAppt = a;
-  state.modal = 'form';
-  state.suggestions = [];
+// ─── Status ───
+function findAppt(id) {
+  return state.appointments.find(a => a.id === id)
+    || (state.patient && state.patient.appointments.find(a => a.id === id));
+}
+async function setStatus(id, status, silent) {
+  await api.patch(`/api/appointments/${id}/status`, { status });
+  if (!silent) toast(`${STATUS[status].icon} ${STATUS[status].label}`);
+  await refreshAfterChange();
+}
+function toggleDone(id) {
+  const a = findAppt(id);
+  if (!a) return;
+  run(() => setStatus(id, a.status === 'done' ? 'confirmed' : 'done'));
+}
+function openStatus(id) {
+  state.statusTarget = id;
+  state.modal = 'status';
   render();
 }
+function pickStatus(status) {
+  const id = state.statusTarget;
+  state.modal = null;
+  render();
+  run(() => setStatus(id, status));
+}
+function renderStatusModal() {
+  const a = findAppt(state.statusTarget);
+  if (!a) return '';
+  return modalWrap('Статус запису', `
+    <div class="muted" style="margin:-8px 0 14px">${esc(a.patient_name)} · ${fmtDate(a.date)} ${esc(a.time_from)}</div>
+    ${STATUS_ORDER.map(s => `<button class="sheet-option ${a.status === s ? 'current' : ''}" onclick="pickStatus('${s}')">${STATUS[s].icon} ${STATUS[s].label}</button>`).join('')}
+  `);
+}
 
-function renderForm() {
-  const a = state.editAppt;
+// ─── Appointment form ───
+function openForm(apptId, prefill) {
+  const appt = apptId ? findAppt(apptId) : null;
+  state.form = {
+    appt,
+    prefill: prefill || null,
+    origName: appt ? appt.patient_name : (prefill ? prefill.name : ''),
+    origId: appt ? appt.patient_id : (prefill ? prefill.id : ''),
+  };
+  state.modal = 'form';
+  render();
+}
+function renderFormModal() {
+  const { appt: a, prefill: p } = state.form;
   const isEdit = !!a;
-  const name = a ? a.patient_name : '';
-  const phone = a ? (a.patient_phone || '') : '';
-  const timeFrom = a ? a.time_from : '09:00';
-  const timeTo = a ? a.time_to : '10:00';
-  const visitType = a ? (a.visit_type || '') : '';
-  const price = a ? (a.price || '') : '';
-  const comment = a ? (a.comment || '') : '';
-  const patientId = a ? a.patient_id : '';
+  const v = {
+    name: a ? a.patient_name : (p ? p.name : ''),
+    phone: a ? (a.patient_phone || '') : (p ? (p.phone || '') : ''),
+    patientId: a ? a.patient_id : (p ? p.id : ''),
+    date: a ? a.date : (p && p.date ? p.date : dateKey(state.selectedDate)),
+    from: a ? a.time_from : '09:00',
+    to: a ? a.time_to : '10:00',
+    type: a ? (a.visit_type || '') : '',
+    price: a ? (a.price || '') : '',
+    comment: a ? (a.comment || '') : '',
+  };
+  return modalWrap(isEdit ? 'Редагувати запис' : 'Новий запис', `
+    <label class="form-label">ПІБ пацієнта</label>
+    <input class="form-input" id="f-name" value="${esc(v.name)}" placeholder="Прізвище Ім'я По батькові"
+      oninput="onNameInput(this.value)" autocomplete="off" />
+    <input type="hidden" id="f-patient-id" value="${esc(v.patientId)}" />
+    <div id="f-linked" class="linked">${v.patientId ? '✓ Картка пацієнта' : ''}</div>
+    <div id="suggestions-box" class="suggestions" style="display:none"></div>
 
-  let suggestionsHtml = '<div id="suggestions-box" class="suggestions" style="display:none"></div>';
+    <label class="form-label">Телефон</label>
+    <input class="form-input" id="f-phone" value="${esc(v.phone)}" placeholder="0661234567" type="tel" />
 
-  return `
-    <div class="modal-overlay" onclick="if(event.target===this){state.modal=null;state.editAppt=null;render()}">
-      <div class="modal-card">
-        <div class="modal-header">
-          <h3 class="modal-title">${isEdit ? 'Редагувати запис' : 'Новий запис'}</h3>
-          <button class="modal-close" onclick="state.modal=null;state.editAppt=null;render()">✕</button>
-        </div>
+    <label class="form-label">Дата</label>
+    <input class="form-input" id="f-date" type="date" value="${esc(v.date)}" />
 
-        <label class="form-label">ПІБ пацієнта</label>
-        <input class="form-input" id="f-name" value="${name}" placeholder="Прізвище Ім'я По батькові"
-          oninput="searchPatients(this.value)" autocomplete="off" />
-        <input type="hidden" id="f-patient-id" value="${patientId}" />
-        ${suggestionsHtml}
+    <div class="form-row">
+      <div><label class="form-label">Початок</label><input class="form-input" id="f-from" type="time" value="${esc(v.from)}" /></div>
+      <div><label class="form-label">Кінець</label><input class="form-input" id="f-to" type="time" value="${esc(v.to)}" /></div>
+    </div>
 
-        <label class="form-label">Телефон</label>
-        <input class="form-input" id="f-phone" value="${phone}" placeholder="0661234567" type="tel" />
+    <label class="form-label">Тип візиту</label>
+    <input class="form-input" id="f-type" value="${esc(v.type)}" placeholder="Наприклад: корекція, консультація…" />
 
-        <div class="form-row">
-          <div class="form-half">
-            <label class="form-label">Початок</label>
-            <input class="form-input" id="f-from" type="time" value="${timeFrom}" />
-          </div>
-          <div class="form-half">
-            <label class="form-label">Кінець</label>
-            <input class="form-input" id="f-to" type="time" value="${timeTo}" />
-          </div>
-        </div>
+    <label class="form-label">Ціна (грн)</label>
+    <input class="form-input" id="f-price" value="${esc(v.price)}" placeholder="0" inputmode="decimal" />
 
-        <label class="form-label">Тип візиту</label>
-        <input class="form-input" id="f-type" value="${visitType}" placeholder="Наприклад: корекція, консультація..." />
+    <label class="form-label">Коментар</label>
+    <textarea class="form-input" id="f-comment" placeholder="Додатковий коментар…">${esc(v.comment)}</textarea>
 
-        <label class="form-label">Ціна (грн)</label>
-        <input class="form-input" id="f-price" value="${price}" placeholder="0" type="number" />
-
-        <label class="form-label">Коментар</label>
-        <textarea class="form-input" id="f-comment" placeholder="Додатковий коментар..." style="min-height:70px;resize:vertical">${comment}</textarea>
-
-        <button class="btn-save" onclick="submitForm()">
-          ${isEdit ? 'Зберегти зміни' : 'Додати запис'}
-        </button>
-        ${isEdit ? `<button class="btn-delete" onclick="deleteAppointment(${a.id})">Видалити запис</button>` : ''}
-      </div>
-    </div>`;
+    <button class="btn-save" id="f-save" onclick="submitForm()">${isEdit ? 'Зберегти зміни' : 'Додати запис'}</button>
+    ${isEdit ? `<button class="btn-delete" onclick="deleteAppointment(${a.id})">Видалити запис</button>` : ''}
+  `);
 }
 
-function selectPatient(id, name, phone) {
-  document.getElementById('f-name').value = name;
-  document.getElementById('f-phone').value = phone;
-  document.getElementById('f-patient-id').value = id;
-  state.suggestions = [];
-  const el = document.getElementById('suggestions-box');
-  if (el) { el.innerHTML = ''; el.style.display = 'none'; }
+let searchTimer = null;
+function onNameInput(value) {
+  const f = state.form;
+  const keepId = f.origId && value.trim() === String(f.origName).trim();
+  $('f-patient-id').value = keepId ? f.origId : '';
+  $('f-linked').textContent = keepId ? '✓ Картка пацієнта' : '';
+  clearTimeout(searchTimer);
+  const box = $('suggestions-box');
+  if (value.trim().length < 2) { box.style.display = 'none'; box.innerHTML = ''; return; }
+  searchTimer = setTimeout(async () => {
+    try {
+      const list = await api.get(`/api/patients/search?q=${encodeURIComponent(value)}`);
+      const b = $('suggestions-box');
+      if (!b) return;
+      if (!list.length) { b.style.display = 'none'; b.innerHTML = ''; return; }
+      state.suggestions = list;
+      b.style.display = 'block';
+      b.innerHTML = list.map(s => `
+        <div class="suggestion-item" onclick="selectSuggestion(${s.id})">
+          <div class="suggestion-name">${esc(s.name)}</div>
+          <div class="suggestion-phone">${esc(s.phone || '')}${s.visits_done ? ` · ${s.visits_done} ${plural(s.visits_done, 'візит', 'візити', 'візитів')}` : ''}</div>
+        </div>`).join('');
+    } catch (e) { /* ignore */ }
+  }, 250);
+}
+function selectSuggestion(id) {
+  const s = (state.suggestions || []).find(x => x.id === id);
+  if (!s) return;
+  $('f-name').value = s.name;
+  if (s.phone) $('f-phone').value = s.phone;
+  $('f-patient-id').value = s.id;
+  $('f-linked').textContent = '✓ Картка пацієнта';
+  state.form.origName = s.name;
+  state.form.origId = s.id;
+  const b = $('suggestions-box');
+  b.style.display = 'none'; b.innerHTML = '';
 }
 
-function submitForm() {
-  const name = document.getElementById('f-name').value.trim();
-  if (!name) { toast('Введіть ПІБ пацієнта'); return; }
+async function submitForm() {
+  const name = $('f-name').value.trim();
+  if (!name) { toast("Введіть ПІБ пацієнта"); return; }
+  const date = $('f-date').value;
+  if (!date) { toast('Вкажіть дату'); return; }
+  const from = $('f-from').value, to = $('f-to').value;
+  if (!from || !to) { toast('Вкажіть час'); return; }
+  if (to <= from) { toast('Кінець має бути пізніше за початок'); return; }
 
-  saveAppointment({
-    id: state.editAppt ? state.editAppt.id : null,
-    patient_id: document.getElementById('f-patient-id').value || null,
-    patientName: name,
-    phone: document.getElementById('f-phone').value.trim(),
-    timeFrom: document.getElementById('f-from').value,
-    timeTo: document.getElementById('f-to').value,
-    visitType: document.getElementById('f-type').value.trim(),
-    price: document.getElementById('f-price').value.trim(),
-    comment: document.getElementById('f-comment').value.trim(),
-    status: state.editAppt ? state.editAppt.status : 'pending',
+  const a = state.form.appt;
+  const body = {
+    patient_id: $('f-patient-id').value || null,
+    patient_name: name,
+    patient_phone: $('f-phone').value.trim(),
+    date, time_from: from, time_to: to,
+    visit_type: $('f-type').value.trim(),
+    price: $('f-price').value.trim(),
+    comment: $('f-comment').value.trim(),
+  };
+  const btn = $('f-save');
+  btn.disabled = true;
+  try {
+    if (a) { await api.put(`/api/appointments/${a.id}`, body); toast('Запис оновлено'); }
+    else { await api.post('/api/appointments', body); toast('Запис додано'); }
+    const wasPatientCard = !!(state.form && state.form.prefill);
+    state.modal = null;
+    state.form = null;
+    state.selectedDate = parseYmd(date);
+    if (wasPatientCard || state.tab !== 'day') { setTab('day'); }
+    else { render(); await refreshAfterChange(); }
+  } catch (e) {
+    btn.disabled = false;
+    if (e.message !== 'unauthorized') toast(e.message);
+  }
+}
+
+async function deleteAppointment(id) {
+  if (!confirm('Видалити цей запис?')) return;
+  await run(async () => {
+    await api.del(`/api/appointments/${id}`);
+    state.modal = null; state.form = null;
+    render();
+    toast('Запис видалено');
+    await refreshAfterChange();
   });
 }
 
-function renderQRModal() {
-  if (!state.qrData) return '';
-  const isPatient = state.modal === 'patient-qr';
-  const title = isPatient ? 'Посилання для пацієнта' : 'QR-код бота';
-  const desc = isPatient
-    ? 'Надішліть це посилання пацієнту, щоб підключити Telegram-нагадування'
-    : 'Роздрукуйте або покажіть пацієнтам для підключення нагадувань';
-
+// ─── Patients list ───
+function renderPatientsView() {
+  const sorts = [['name', 'А–Я'], ['last', 'Останній візит'], ['spent', 'Сума']];
   return `
-    <div class="modal-overlay" onclick="if(event.target===this){state.modal=null;render()}">
-      <div class="modal-card">
-        <div class="modal-header">
-          <h3 class="modal-title">${title}</h3>
-          <button class="modal-close" onclick="state.modal=null;render()">✕</button>
+    <div class="section-head">
+      <input id="p-search" class="form-input search" placeholder="🔍 Ім'я або телефон" value="${esc(state.patientQuery)}"
+        oninput="onPatientSearch(this.value)" autocomplete="off" />
+      <div class="chips">${sorts.map(([k, l]) =>
+        `<button class="chip ${state.patientSort === k ? 'active' : ''}" onclick="setPatientSort('${k}')">${l}</button>`).join('')}
+      </div>
+    </div>
+    <div id="patients-count" class="count-line"></div>
+    <div id="patients-list" class="list"></div>
+    <button class="fab" onclick="openForm()">+</button>`;
+}
+function renderPatientsList() {
+  const el = $('patients-list');
+  if (!el) return;
+  const list = state.patients;
+  if (!list) { el.innerHTML = '<div class="loading">Завантаження…</div>'; return; }
+  $('patients-count').textContent = list.length ? `${list.length} ${plural(list.length, 'пацієнт', 'пацієнти', 'пацієнтів')}` : '';
+  if (!list.length) {
+    el.innerHTML = `<div class="empty"><div class="empty-icon">👥</div><div class="empty-text">${state.patientQuery ? 'Нікого не знайдено' : 'Пацієнтів ще немає'}</div></div>`;
+    return;
+  }
+  el.innerHTML = list.map(p => `
+    <div class="p-row" onclick="openPatient(${p.id})">
+      <div class="p-row-top">
+        <div class="p-name">${esc(p.name)}${p.has_telegram ? ' <span title="Telegram">✈️</span>' : ''}</div>
+        <div class="p-sum">${p.total_spent ? money(p.total_spent) : ''}</div>
+      </div>
+      <div class="p-sub">
+        ${p.phone ? esc(p.phone) + ' · ' : ''}${p.visits_done} ${plural(p.visits_done, 'візит', 'візити', 'візитів')}${p.last_visit ? ` · останній ${fmtDateShort(p.last_visit)}` : ''}
+      </div>
+      ${p.next_visit ? `<div class="p-next">Наступний: ${fmtDate(p.next_visit)}</div>` : ''}
+    </div>`).join('');
+}
+let pSearchTimer = null;
+function onPatientSearch(v) {
+  state.patientQuery = v;
+  clearTimeout(pSearchTimer);
+  pSearchTimer = setTimeout(() => run(loadPatients), 250);
+}
+function setPatientSort(k) {
+  state.patientSort = k;
+  render();
+  run(loadPatients);
+}
+
+// ─── Patient card ───
+function openPatient(id) {
+  state.patient = null;
+  state.patientEdit = false;
+  state.modal = 'patient';
+  render();
+  run(() => loadPatient(id));
+}
+function renderPatientModal() {
+  const d = state.patient;
+  if (!d) return modalWrap('Пацієнт', '<div class="loading">Завантаження…</div>');
+  const p = d.patient;
+  const avg = p.visits_done ? p.total_spent / p.visits_done : 0;
+
+  const head = state.patientEdit ? `
+    <label class="form-label">ПІБ</label>
+    <input class="form-input" id="pe-name" value="${esc(p.name)}" />
+    <label class="form-label">Телефон</label>
+    <input class="form-input" id="pe-phone" type="tel" value="${esc(p.phone || '')}" />
+    <div class="form-row" style="margin-top:12px">
+      <div><button class="btn" style="width:100%;padding:11px" onclick="state.patientEdit=false;render()">Скасувати</button></div>
+      <div><button class="btn btn-done active" style="width:100%;padding:11px" onclick="savePatientInfo()">Зберегти</button></div>
+    </div>` : `
+    <div class="pc-head">
+      <div class="pc-contacts">
+        ${p.phone ? `<span>📞 <a href="tel:${esc(p.phone)}">${esc(p.phone)}</a></span>` : '<span class="muted">Телефон не вказано</span>'}
+        <span>${p.has_telegram ? '✈️ Telegram підключено' : `<a href="#" onclick="showPatientQR(${p.id});return false">📲 Підключити Telegram</a>`}</span>
+      </div>
+    </div>`;
+
+  const tiles = `
+    <div class="tiles">
+      <div class="tile green"><div class="tile-val">${money(p.total_spent)}</div><div class="tile-lbl">Залишив за весь час</div></div>
+      <div class="tile"><div class="tile-val">${p.visits_done}</div><div class="tile-lbl">${plural(p.visits_done, 'Візит', 'Візити', 'Візитів')} (був)</div></div>
+      <div class="tile"><div class="tile-val">${avg ? money(avg) : '—'}</div><div class="tile-lbl">Середній чек</div></div>
+      <div class="tile"><div class="tile-val">${p.missed}</div><div class="tile-lbl">Скасувань / неявок</div></div>
+      <div class="tile"><div class="tile-val">${fmtDate(p.last_visit)}</div><div class="tile-lbl">Останній візит</div></div>
+      <div class="tile"><div class="tile-val">${fmtDate(p.next_visit)}</div><div class="tile-lbl">Наступний запис</div></div>
+    </div>`;
+
+  const procs = d.procedures.length
+    ? d.procedures.map(x => `
+      <div class="proc-row">
+        <div><div class="proc-name">${esc(x.name)}</div><div class="proc-meta">${x.count} ${plural(x.count, 'раз', 'рази', 'разів')} · останній ${fmtDate(x.last_date)}</div></div>
+        <div class="price">${x.sum ? money(x.sum) : '—'}</div>
+      </div>`).join('')
+    : '<div class="muted">Ще немає візитів зі статусом «Був»</div>';
+
+  const hist = d.appointments.length
+    ? d.appointments.map(a => `
+      <div class="hist-row" onclick="goToDate('${a.date}')">
+        <div>
+          <div class="hist-date">${fmtDate(a.date)} · ${esc(a.time_from)}</div>
+          <div class="hist-type">${esc(a.visit_type || 'Без типу')}${a.comment ? ` · ${esc(a.comment)}` : ''}</div>
         </div>
-        <div class="qr-container">
-          <img src="${state.qrData.qr}" alt="QR Code" />
-          <a class="qr-link" href="${state.qrData.link}" target="_blank">${state.qrData.link}</a>
-          <p style="margin-top:12px;font-size:13px;color:#888">${desc}</p>
-          <button class="btn-copy" onclick="navigator.clipboard.writeText('${state.qrData.link}');toast('Посилання скопійовано')">
-            📋 Копіювати посилання
-          </button>
+        <div class="hist-right">
+          <div class="price">${a.price ? money(priceNum(a.price)) : ''}</div>
+          <span class="status-badge st-${a.status}">${STATUS[a.status].icon} ${STATUS[a.status].label}</span>
         </div>
+      </div>`).join('')
+    : '<div class="muted">Записів немає</div>';
+
+  const title = state.patientEdit ? 'Редагувати дані' : esc(p.name);
+  return modalWrap(title, `
+    ${head}
+    ${state.patientEdit ? '' : `
+      ${tiles}
+      <div class="block-title">Процедури</div>
+      ${procs}
+      <div class="block-title">Нотатки</div>
+      <textarea class="form-input" id="p-notes" placeholder="Алергії, побажання, особливості лікування…">${esc(p.notes || '')}</textarea>
+      <button class="btn" style="margin-top:8px" onclick="savePatientNotes()">Зберегти нотатки</button>
+      <div class="block-title">Історія візитів <span class="muted">${d.appointments.length}</span></div>
+      ${hist}
+      <div class="action-list">
+        <button class="btn btn-done active" style="text-align:center" onclick="newApptForPatient()">+ Новий запис</button>
+        <button class="btn" onclick="state.patientEdit=true;render()">✏️ Редагувати ПІБ / телефон</button>
+        <button class="btn" onclick="openMerge()">🔗 Об'єднати з іншою карткою</button>
+        <button class="btn btn-danger" onclick="deletePatient()">🗑 Видалити пацієнта</button>
+      </div>`}
+  `);
+}
+async function savePatientInfo() {
+  const p = state.patient.patient;
+  const name = $('pe-name').value.trim();
+  if (!name) { toast('Вкажіть ПІБ'); return; }
+  await run(async () => {
+    await api.put(`/api/patients/${p.id}`, { name, phone: $('pe-phone').value.trim() });
+    state.patientEdit = false;
+    toast('Збережено');
+    await refreshAfterChange();
+    await loadPatient(p.id);
+  });
+}
+async function savePatientNotes() {
+  const p = state.patient.patient;
+  await run(async () => {
+    await api.put(`/api/patients/${p.id}`, { notes: $('p-notes').value });
+    p.notes = $('p-notes').value;
+    toast('Нотатки збережено');
+  });
+}
+function newApptForPatient() {
+  const p = state.patient.patient;
+  openForm(null, { id: p.id, name: p.name, phone: p.phone, date: dateKey(state.selectedDate) });
+}
+async function deletePatient() {
+  const p = state.patient.patient;
+  const n = state.patient.appointments.length;
+  if (!confirm(`Видалити пацієнта «${p.name}»${n ? ` разом з ${n} ${plural(n, 'записом', 'записами', 'записами')}` : ''}? Дію не можна скасувати.`)) return;
+  await run(async () => {
+    await api.del(`/api/patients/${p.id}`);
+    state.modal = null; state.patient = null;
+    render();
+    toast('Пацієнта видалено');
+    await refreshAfterChange();
+  });
+}
+
+// ─── Merge ───
+function openMerge() {
+  state.modal = 'merge';
+  render();
+  setTimeout(() => $('m-search') && $('m-search').focus(), 60);
+}
+function renderMergeModal() {
+  const p = state.patient.patient;
+  return modalWrap("Об'єднати картки", `
+    <div class="set-note">Знайдіть дубль пацієнта <b>${esc(p.name)}</b>. Усі його записи, телефон, Telegram і нотатки перейдуть у цю картку, а дубль буде видалено.</div>
+    <input class="form-input" id="m-search" placeholder="🔍 Ім'я або телефон дубля" oninput="onMergeSearch(this.value)" autocomplete="off" />
+    <div id="merge-list" style="margin-top:10px"></div>
+    <button class="btn" style="margin-top:14px" onclick="state.modal='patient';render()">← Назад до картки</button>
+  `);
+}
+let mergeTimer = null;
+function onMergeSearch(v) {
+  clearTimeout(mergeTimer);
+  mergeTimer = setTimeout(async () => {
+    const el = $('merge-list');
+    if (!el) return;
+    if (v.trim().length < 2) { el.innerHTML = ''; return; }
+    try {
+      const list = await api.get(`/api/patients/search?q=${encodeURIComponent(v)}&exclude=${state.patient.patient.id}`);
+      state.mergeCandidates = list;
+      el.innerHTML = list.length ? list.map(s => `
+        <div class="p-row" onclick="doMerge(${s.id})">
+          <div class="p-name">${esc(s.name)}</div>
+          <div class="p-sub">${esc(s.phone || 'без телефону')} · ${s.total_appts} ${plural(s.total_appts, 'запис', 'записи', 'записів')}</div>
+        </div>`).join('') : '<div class="muted">Нікого не знайдено</div>';
+    } catch (e) { /* ignore */ }
+  }, 250);
+}
+async function doMerge(otherId) {
+  const keep = state.patient.patient;
+  const other = (state.mergeCandidates || []).find(x => x.id === otherId);
+  if (!other) return;
+  if (!confirm(`Перенести всі записи «${other.name}» у картку «${keep.name}» і видалити картку «${other.name}»?`)) return;
+  await run(async () => {
+    const r = await api.post(`/api/patients/${keep.id}/merge`, { other_id: otherId });
+    toast(`Об'єднано. Перенесено записів: ${r.moved}`);
+    state.modal = 'patient';
+    await loadPatient(keep.id);
+    render();
+    refreshAfterChange();
+  });
+}
+
+// ─── Stats ───
+function shiftStatsMonth(delta) {
+  const [y, m] = state.statsMonth.split('-').map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  state.statsMonth = `${d.getFullYear()}-${fmt2(d.getMonth() + 1)}`;
+  state.stats = null;
+  render();
+  run(loadStats);
+}
+function renderStatsView() {
+  const [y, m] = state.statsMonth.split('-').map(Number);
+  const nav = `
+    <div class="month-nav">
+      <button class="cal-nav" onclick="shiftStatsMonth(-1)">‹</button>
+      <span class="cal-title">${MONTHS_UA[m - 1]} ${y}</span>
+      <button class="cal-nav" onclick="shiftStatsMonth(1)">›</button>
+    </div>`;
+  const s = state.stats;
+  if (!s) return nav + '<div class="loading">Завантаження…</div>';
+
+  const unmarked = s.unmarked.length ? `
+    <div class="warn-box">
+      <div class="warn-title">⚠️ ${s.unmarked.length} ${plural(s.unmarked.length, 'минулий запис', 'минулі записи', 'минулих записів')} без відмітки</div>
+      <div class="muted" style="margin-bottom:6px">Відмітьте, чи був пацієнт, — інакше дохід буде неповним.</div>
+      ${s.unmarked.map(a => `
+        <div class="warn-row">
+          <div><b>${fmtDateShort(a.date)} ${esc(a.time_from)}</b> · ${esc(a.patient_name)}${a.price ? ` · ${money(priceNum(a.price))}` : ''}</div>
+          <div style="display:flex;gap:6px">
+            <button class="btn btn-done" onclick="run(()=>setStatus(${a.id},'done'))">Був</button>
+            <button class="btn" onclick="run(()=>setStatus(${a.id},'no_show'))">Ні</button>
+          </div>
+        </div>`).join('')}
+    </div>` : '';
+
+  const max = Math.max(1, ...s.trend.map(t => t.revenue));
+  const bars = s.trend.map(t => {
+    const [ty, tm] = t.month.split('-').map(Number);
+    const h = Math.round((t.revenue / max) * 100);
+    const short = t.revenue >= 1000 ? `${Math.round(t.revenue / 1000)}к` : (t.revenue || '');
+    return `<div class="bar-col ${t.month === s.month ? 'cur' : ''}">
+      <div class="bar-val">${short}</div>
+      <div class="bar" style="height:${h}%"></div>
+      <div class="bar-lbl">${MONTHS_SHORT[tm - 1]}</div>
+    </div>`;
+  }).join('');
+
+  const procs = s.procedures.length ? s.procedures.map(x => `
+    <div class="proc-row">
+      <div><div class="proc-name">${esc(x.name)}</div><div class="proc-meta">${x.count} ${plural(x.count, 'раз', 'рази', 'разів')}</div></div>
+      <div class="price">${money(x.sum)}</div>
+    </div>`).join('') : '<div class="muted">Немає візитів зі статусом «Був»</div>';
+
+  return nav + `
+    <div class="stats-wrap">
+      <div class="tiles">
+        <div class="tile green"><div class="tile-val">${money(s.revenue)}</div><div class="tile-lbl">Дохід (візити «Був»)</div></div>
+        <div class="tile"><div class="tile-val">${s.visits_done}</div><div class="tile-lbl">${plural(s.visits_done, 'Візит', 'Візити', 'Візитів')}</div></div>
+        <div class="tile"><div class="tile-val">${s.avg_check ? money(s.avg_check) : '—'}</div><div class="tile-lbl">Середній чек</div></div>
+        <div class="tile"><div class="tile-val">${s.cancel_rate}%</div><div class="tile-lbl">Скасування й неявки (${s.cancelled + s.no_show} з ${s.total})</div></div>
+        <div class="tile"><div class="tile-val">${s.new_patients}</div><div class="tile-lbl">Нових пацієнтів</div></div>
+        <div class="tile"><div class="tile-val">${money(s.expected)}</div><div class="tile-lbl">Ще заплановано</div></div>
+      </div>
+      ${unmarked}
+      <div class="panel">
+        <div class="block-title" style="margin-top:0">Дохід за 6 місяців</div>
+        <div class="bars">${bars}</div>
+      </div>
+      <div class="panel">
+        <div class="block-title" style="margin-top:0">Процедури за місяць</div>
+        ${procs}
       </div>
     </div>`;
 }
 
-// ─── Init ───
-loadDayAppointments();
-loadMonthDays();
-</script>
+// ─── Telegram QR ───
+async function showBotQR() {
+  await run(async () => {
+    state.qrData = await api.get('/api/telegram/qr');
+    state.qrTitle = 'QR-код бота';
+    state.qrBack = null;
+    state.qrDesc = 'Роздрукуйте або покажіть пацієнтам. Щоб нагадування прив\u2019язались до картки, краще надсилати персональне посилання з картки пацієнта.';
+    state.modal = 'qr';
+    render();
+  });
+}
+async function showPatientQR(patientId) {
+  await run(async () => {
+    state.qrData = await api.get(`/api/telegram/link/${patientId}`);
+    state.qrTitle = 'Посилання для пацієнта';
+    state.qrDesc = 'Надішліть це посилання пацієнту. Він натисне Start — і отримуватиме нагадування за добу до візиту.';
+    state.qrBack = state.modal === 'patient' ? 'patient' : null;
+    state.modal = 'qr';
+    render();
+  });
+}
+function renderQRModal() {
+  const q = state.qrData;
+  if (!q) return '';
+  return modalWrap(state.qrTitle, `
+    <div class="qr-container">
+      <img src="${q.qr}" alt="QR" />
+      <a class="qr-link" href="${esc(q.link)}" target="_blank" rel="noopener">${esc(q.link)}</a>
+      <p class="muted" style="margin-top:10px">${esc(state.qrDesc)}</p>
+      <button class="btn" style="margin-top:12px" onclick="shareLink('${esc(q.link)}')">📋 Поділитися / копіювати</button>
+    </div>`, state.qrBack ? "state.modal='patient';state.qrBack=null;render()" : null);
+}
+async function shareLink(link) {
+  if (navigator.share) {
+    try { await navigator.share({ text: link }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  try { await navigator.clipboard.writeText(link); toast('Посилання скопійовано'); }
+  catch { prompt('Скопіюйте посилання:', link); }
+}
 
+// ─── Settings, export, backup ───
+async function openSettings() {
+  state.modal = 'settings';
+  render();
+  await run(async () => { state.settings = await api.get('/api/settings'); if (state.modal === 'settings') render(); });
+}
+function renderSettingsModal() {
+  const s = state.settings;
+  const security = !s ? '' : (s.pinRequired
+    ? `<div class="set-note ok">🔒 Вхід захищено PIN-кодом</div><button class="btn" onclick="doLogout()">Вийти з додатку</button>`
+    : `<div class="set-note bad">⚠️ PIN не встановлено — додаток відкривається без пароля. Додайте змінну APP_PIN у Railway.</div>`);
+  const bot = !s ? '' : (s.doctorConnected
+    ? `<div class="set-note ok">✈️ Лікар підключений до бота — щоночі о 23:00 приходить резервна копія</div>`
+    : `<div class="set-note bad">Лікар ще не підключений до бота — резервні копії в Telegram не надсилаються</div>`);
+  return modalWrap('Налаштування', `
+    <div class="set-section">
+      <div class="set-title">Безпека</div>
+      ${security}
+    </div>
+    <div class="set-section">
+      <div class="set-title">Резервна копія</div>
+      ${bot}
+      <div class="action-list" style="margin-top:0">
+        <button class="btn" onclick="sendBackupTelegram()">✈️ Надіслати копію в Telegram зараз</button>
+        <button class="btn" onclick="downloadFile('/api/backup', 'bakulina-backup-${todayKey()}.json', 'application/json')">💾 Завантажити копію (файл)</button>
+        <button class="btn btn-danger" onclick="$('restore-file').click()">♻️ Відновити з файлу</button>
+      </div>
+    </div>
+    <div class="set-section">
+      <div class="set-title">Експорт в Excel</div>
+      <div class="action-list" style="margin-top:0">
+        <button class="btn" onclick="downloadFile('/api/export/patients.csv', 'patients-${todayKey()}.csv', 'text/csv')">👥 Пацієнти</button>
+        <button class="btn" onclick="downloadFile('/api/export/appointments.csv', 'appointments-${todayKey()}.csv', 'text/csv')">📋 Усі записи</button>
+      </div>
+    </div>
+  `);
+}
+async function sendBackupTelegram() {
+  await run(async () => {
+    const r = await api.post('/api/backup/telegram');
+    toast(`Копію надіслано (${r.sent})`);
+  });
+}
+async function downloadFile(url, filename, type) {
+  try {
+    const r = await fetch(url, { credentials: 'same-origin' });
+    if (r.status === 401) { state.authed = false; render(); return; }
+    if (!r.ok) throw new Error('Не вдалося завантажити');
+    const blob = await r.blob();
+    const file = new File([blob], filename, { type });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: filename }); return; }
+      catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  } catch (e) { toast(e.message); }
+}
+function onRestoreFile(input) {
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    let data;
+    try { data = JSON.parse(reader.result); } catch { toast('Це не файл резервної копії'); return; }
+    if (!data || !Array.isArray(data.patients) || !Array.isArray(data.appointments)) { toast('Це не файл резервної копії'); return; }
+    const when = data.created_at ? new Date(data.created_at).toLocaleString('uk-UA') : 'невідомо';
+    if (!confirm(`Відновити дані з копії від ${when}?\n\nПацієнтів: ${data.patients.length}, записів: ${data.appointments.length}.\n\nПоточні дані буде замінено.`)) return;
+    await run(async () => {
+      const r = await api.post('/api/restore', data);
+      toast(`Відновлено: ${r.patients} пацієнтів, ${r.appointments} записів`);
+      state.modal = null;
+      render();
+      await refreshAfterChange();
+    });
+  };
+  reader.readAsText(file);
+}
+
+// ─── Modal shell ───
+function modalWrap(title, inner, onBack) {
+  const close = onBack || 'closeModal()';
+  return `
+    <div class="modal-overlay" onclick="if(event.target===this){${close}}">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3 class="modal-title">${title}</h3>
+          <button class="modal-close" onclick="${close}">✕</button>
+        </div>
+        ${inner}
+      </div>
+    </div>`;
+}
+function renderModal() {
+  switch (state.modal) {
+    case 'form': return renderFormModal();
+    case 'status': return renderStatusModal();
+    case 'patient': return renderPatientModal();
+    case 'merge': return state.patient ? renderMergeModal() : '';
+    case 'qr': return renderQRModal();
+    case 'settings': return renderSettingsModal();
+    default: return '';
+  }
+}
+
+init();
+</script>
 </body>
 </html>

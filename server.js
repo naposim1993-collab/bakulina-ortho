@@ -262,12 +262,24 @@ function saveLocalBackup(tag = "auto") {
   }
 }
 
-async function sendBackup(reason = "щоденна") {
+// Fingerprint of the data itself — used to skip intraday copies when nothing changed
+function dataHash(data) {
+  return crypto
+    .createHash("sha256")
+    .update(JSON.stringify([data.patients, data.appointments]))
+    .digest("hex");
+}
+
+async function sendBackup(reason = "щоденна", { onlyIfChanged = false } = {}) {
   if (!bot) return { ok: false, error: "Telegram-бот не налаштований" };
   const targets = [...new Set([getDoctorChatId(), ...EXTRA_BACKUP_CHATS].filter(Boolean))];
   if (!targets.length) return { ok: false, error: "Лікар ще не підключений до бота" };
 
   const data = buildBackup();
+  const hash = dataHash(data);
+  if (onlyIfChanged && hash === getSetting("last_backup_hash")) {
+    return { ok: true, sent: 0, skipped: "no changes" };
+  }
   const buffer = Buffer.from(JSON.stringify(data, null, 1));
   const filename = `bakulina-backup-${kyivDate()}.json`;
   const caption =
@@ -284,6 +296,7 @@ async function sendBackup(reason = "щоденна") {
       console.error(`Backup to ${chatId} failed:`, err.message);
     }
   }
+  if (sent) setSetting("last_backup_hash", hash);
   return sent ? { ok: true, sent } : { ok: false, error: "Не вдалося надіслати копію" };
 }
 
@@ -438,7 +451,18 @@ if (BOT_TOKEN) {
 // Reminders: every day at 10:00 Kyiv time for tomorrow's appointments
 cron.schedule("0 10 * * *", () => sendReminders(), { timezone: TZ });
 
-// Backups: every day at 23:00 Kyiv time
+// Intraday backups: 09, 12, 15, 18, 21 Kyiv time — only if data changed since the last copy
+cron.schedule(
+  "0 9-21/3 * * *",
+  async () => {
+    const result = await sendBackup("проміжна", { onlyIfChanged: true });
+    if (result.sent) saveLocalBackup("intraday");
+    console.log("Intraday backup:", JSON.stringify(result));
+  },
+  { timezone: TZ }
+);
+
+// Full backup: every day at 23:00 Kyiv time, always sent
 cron.schedule(
   "0 23 * * *",
   async () => {

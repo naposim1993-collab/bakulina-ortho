@@ -110,7 +110,7 @@
     .st-cancelled { background: var(--danger-bg); }
     .st-no_show { background: #ECEFF1; }
     .card-name { font-size: 16px; font-weight: 700; margin-bottom: 8px; cursor: pointer; }
-    .card-name .arrow { color: var(--primary-light); font-weight: 800; }
+    .arrow { color: var(--primary-light); font-weight: 800; }
     .card-meta { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; flex-wrap: wrap; }
     .type-badge {
       font-size: 12px; padding: 3px 10px; border-radius: 8px; font-weight: 700;
@@ -278,6 +278,19 @@
     .hint { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
     .linked { font-size: 12px; color: var(--success); font-weight: 700; margin-top: 4px; }
 
+    select.form-input { appearance: none; -webkit-appearance: none; padding-right: 36px;
+      background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%236B5B7B' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 14px center; }
+    input[type=date].form-input, input[type=time].form-input { -webkit-appearance: none; appearance: none; min-height: 48px; }
+    .doc-filter { display: flex; gap: 8px; overflow-x: auto; padding: 0 20px 14px; scrollbar-width: none; }
+    .doc-filter::-webkit-scrollbar { display: none; }
+    .doc-filter .chip { flex-shrink: 0; }
+    .doc-badge { font-size: 12px; padding: 3px 10px; border-radius: 8px; font-weight: 700; background: #E3F2FD; color: #1F5F8B; }
+    .doc-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; text-align: left;
+      background: #f7f7f7; border: none; border-radius: 12px; padding: 12px 14px; margin-bottom: 8px; cursor: pointer; color: var(--text); }
+    .doc-row.off { opacity: .55; }
+    .doc-row-name { font-size: 15px; font-weight: 700; }
+    .invite { background: #f6f6f6; border-radius: 12px; padding: 14px; font-size: 14px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+
     /* QR */
     .qr-container { text-align: center; padding: 10px 10px 0; }
     .qr-container img { max-width: 240px; width: 100%; border-radius: 12px; }
@@ -333,6 +346,11 @@ const STATUS_ORDER = ['pending', 'confirmed', 'done', 'cancelled', 'no_show'];
 const state = {
   authed: null,
   pinRequired: false,
+  me: null,                // signed-in doctor
+  doctors: [],             // everyone for admins, only me for a doctor
+  doctorFilter: 0,         // admins: 0 = all doctors
+  doctorTarget: null,      // doctor being edited / invited
+  invite: null,
   tab: 'day',              // day | patients | stats
   calendarOpen: false,
   calMonth: null,          // Date (1st of month shown in calendar)
@@ -372,6 +390,10 @@ const plural = (n, one, few, many) => {
   return many;
 };
 const $ = id => document.getElementById(id);
+const isAdmin = () => !!state.me && state.me.role === 'admin';
+const multi = () => isAdmin() && state.doctors.length > 1;
+const docQuery = () => (multi() && state.doctorFilter ? `&doctor=${state.doctorFilter}` : '');
+const docName = id => (state.doctors.find(d => d.id === id) || {}).name || '';
 
 function toast(msg) {
   const el = $('toast');
@@ -412,18 +434,24 @@ async function init() {
     const a = await (await fetch('/api/auth', { credentials: 'same-origin' })).json();
     state.pinRequired = a.pinRequired;
     state.authed = a.authed;
+    state.me = a.me;
   } catch { state.authed = false; }
   render();
   if (state.authed) loadAll();
+}
+async function loadDoctors() {
+  state.doctors = await api.get('/api/doctors');
+  render();
 }
 async function doLogin() {
   const pin = $('pin').value.trim();
   if (!pin) return;
   try {
     await request('POST', '/api/login', { pin });
-    state.authed = true;
-    render();
-    loadAll();
+    // Start clean: another doctor may have been signed in on this device
+    Object.assign(state, { tab: 'day', appointments: [], monthDays: {}, patients: null, patientQuery: '',
+      patient: null, stats: null, settings: null, doctors: [], doctorFilter: 0, modal: null });
+    await init();
   } catch (e) {
     toast(e.message);
     $('pin').value = '';
@@ -434,16 +462,16 @@ async function doLogout() {
   await run(async () => { await api.post('/api/logout'); });
   state.authed = false; state.modal = null; render();
 }
-function loadAll() { run(loadDay); run(loadMonthDays); }
+function loadAll() { run(loadDoctors); run(loadDay); run(loadMonthDays); }
 
 // ─── Loaders ───
 async function loadDay() {
-  state.appointments = await api.get(`/api/appointments?date=${dateKey(state.selectedDate)}`);
+  state.appointments = await api.get(`/api/appointments?date=${dateKey(state.selectedDate)}${docQuery()}`);
   if (state.tab === 'day') render();
 }
 async function loadMonthDays() {
   const d = state.calMonth || state.selectedDate;
-  const days = await api.get(`/api/appointments/month?year=${d.getFullYear()}&month=${d.getMonth() + 1}`);
+  const days = await api.get(`/api/appointments/month?year=${d.getFullYear()}&month=${d.getMonth() + 1}${docQuery()}`);
   state.monthDays = {};
   days.forEach(x => { state.monthDays[x.date] = x.count; });
   if (state.tab === 'day' && state.calendarOpen) render();
@@ -457,7 +485,7 @@ async function loadPatient(id) {
   if (state.modal === 'patient') render();
 }
 async function loadStats() {
-  state.stats = await api.get(`/api/stats?month=${state.statsMonth}`);
+  state.stats = await api.get(`/api/stats?month=${state.statsMonth}${docQuery()}`);
   if (state.tab === 'stats') render();
 }
 async function refreshAfterChange() {
@@ -517,6 +545,20 @@ function closeModal() {
   render();
 }
 
+function setDoctorFilter(id) {
+  state.doctorFilter = id;
+  if (state.tab === 'stats') { state.stats = null; run(loadStats); }
+  run(loadDay);
+  run(loadMonthDays);
+  render();
+}
+function renderDoctorFilter() {
+  if (!multi()) return '';
+  const list = state.doctors.filter(d => d.active || d.id === state.doctorFilter);
+  return `<div class="doc-filter">${[{ id: 0, name: 'Усі лікарі' }, ...list].map(d =>
+    `<button class="chip ${state.doctorFilter === d.id ? 'active' : ''}" onclick="setDoctorFilter(${d.id})">${esc(d.name)}</button>`).join('')}</div>`;
+}
+
 // ─── Render root ───
 function render() {
   const app = $('app');
@@ -545,7 +587,8 @@ function renderLogin() {
 }
 
 function renderHeader() {
-  const sub = { day: 'Запис пацієнтів', patients: 'Пацієнти', stats: 'Статистика' }[state.tab];
+  const sub = { day: 'Запис пацієнтів', patients: 'Пацієнти', stats: 'Статистика' }[state.tab]
+    + (state.me && (multi() || !isAdmin()) ? ` · ${esc(state.me.name)}` : '');
   return `
     <div class="header">
       <div class="header-left">
@@ -618,6 +661,7 @@ function renderDayView() {
       <button class="day-nav-btn" onclick="goToday()">Сьогодні</button>
       <button class="day-nav-btn" onclick="goDay(1)">Завтра →</button>
     </div>
+    ${renderDoctorFilter()}
     <div class="list">${cards}</div>
     <button class="fab" onclick="openForm()">+</button>`;
 }
@@ -634,6 +678,7 @@ function renderCard(a) {
       </div>
       <div class="card-name" onclick="openPatient(${a.patient_id})">${esc(a.patient_name)} <span class="arrow">›</span></div>
       <div class="card-meta">
+        ${multi() ? `<span class="doc-badge">${esc(a.doctor_name)}</span>` : ''}
         ${a.visit_type ? `<span class="type-badge">${esc(a.visit_type)}</span>` : ''}
         ${a.price ? `<span class="price">${money(priceNum(a.price))}</span>` : ''}
       </div>
@@ -708,8 +753,14 @@ function renderFormModal() {
     type: a ? (a.visit_type || '') : '',
     price: a ? (a.price || '') : '',
     comment: a ? (a.comment || '') : '',
+    doctor: a ? a.doctor_id : (state.doctorFilter || state.me.id),
   };
+  const doctorField = !multi() ? '' : `
+    <label class="form-label">Лікар</label>
+    <select class="form-input" id="f-doctor">${state.doctors.filter(d => d.active || d.id === v.doctor).map(d =>
+      `<option value="${d.id}" ${d.id === v.doctor ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select>`;
   return modalWrap(isEdit ? 'Редагувати запис' : 'Новий запис', `
+    ${doctorField}
     <label class="form-label">ПІБ пацієнта</label>
     <input class="form-input" id="f-name" value="${esc(v.name)}" placeholder="Прізвище Ім'я По батькові"
       oninput="onNameInput(this.value)" autocomplete="off" />
@@ -794,6 +845,7 @@ async function submitForm() {
     patient_id: $('f-patient-id').value || null,
     patient_name: name,
     patient_phone: $('f-phone').value.trim(),
+    doctor_id: $('f-doctor') ? Number($('f-doctor').value) : undefined,
     date, time_from: from, time_to: to,
     visit_type: $('f-type').value.trim(),
     price: $('f-price').value.trim(),
@@ -808,6 +860,8 @@ async function submitForm() {
     state.modal = null;
     state.form = null;
     state.selectedDate = parseYmd(date);
+    // Don't hide the record just saved behind a filter for another doctor
+    if (state.doctorFilter && body.doctor_id && body.doctor_id !== state.doctorFilter) state.doctorFilter = 0;
     if (wasPatientCard || state.tab !== 'day') { setTab('day'); }
     else { render(); await refreshAfterChange(); }
   } catch (e) {
@@ -908,7 +962,7 @@ function renderPatientModal() {
 
   const tiles = `
     <div class="tiles">
-      <div class="tile green"><div class="tile-val">${money(p.total_spent)}</div><div class="tile-lbl">Залишив за весь час</div></div>
+      <div class="tile green"><div class="tile-val">${money(p.total_spent)}</div><div class="tile-lbl">${isAdmin() ? 'Залишив за весь час' : 'Залишив у вас'}</div></div>
       <div class="tile"><div class="tile-val">${p.visits_done}</div><div class="tile-lbl">${plural(p.visits_done, 'Візит', 'Візити', 'Візитів')} (був)</div></div>
       <div class="tile"><div class="tile-val">${avg ? money(avg) : '—'}</div><div class="tile-lbl">Середній чек</div></div>
       <div class="tile"><div class="tile-val">${p.missed}</div><div class="tile-lbl">Скасувань / неявок</div></div>
@@ -929,7 +983,7 @@ function renderPatientModal() {
       <div class="hist-row" onclick="goToDate('${a.date}')">
         <div>
           <div class="hist-date">${fmtDate(a.date)} · ${esc(a.time_from)}</div>
-          <div class="hist-type">${esc(a.visit_type || 'Без типу')}${a.comment ? ` · ${esc(a.comment)}` : ''}</div>
+          <div class="hist-type">${multi() ? `<b>${esc(a.doctor_name)}</b> · ` : ''}${esc(a.visit_type || 'Без типу')}${a.comment ? ` · ${esc(a.comment)}` : ''}</div>
         </div>
         <div class="hist-right">
           <div class="price">${a.price ? money(priceNum(a.price)) : ''}</div>
@@ -953,8 +1007,8 @@ function renderPatientModal() {
       <div class="action-list">
         <button class="btn btn-done active" style="text-align:center" onclick="newApptForPatient()">+ Новий запис</button>
         <button class="btn" onclick="state.patientEdit=true;render()">✏️ Редагувати ПІБ / телефон</button>
-        <button class="btn" onclick="openMerge()">🔗 Об'єднати з іншою карткою</button>
-        <button class="btn btn-danger" onclick="deletePatient()">🗑 Видалити пацієнта</button>
+        ${isAdmin() ? `<button class="btn" onclick="openMerge()">🔗 Об'єднати з іншою карткою</button>
+        <button class="btn btn-danger" onclick="deletePatient()">🗑 Видалити пацієнта</button>` : ''}
       </div>`}
   `);
 }
@@ -1061,7 +1115,8 @@ function renderStatsView() {
       <button class="cal-nav" onclick="shiftStatsMonth(1)">›</button>
     </div>`;
   const s = state.stats;
-  if (!s) return nav + '<div class="loading">Завантаження…</div>';
+  const filter = multi() ? `<div style="padding-top:10px">${renderDoctorFilter()}</div>` : '';
+  if (!s) return nav + filter + '<div class="loading">Завантаження…</div>';
 
   const unmarked = s.unmarked.length ? `
     <div class="warn-box">
@@ -1069,7 +1124,7 @@ function renderStatsView() {
       <div class="muted" style="margin-bottom:6px">Відмітьте, чи був пацієнт, — інакше дохід буде неповним.</div>
       ${s.unmarked.map(a => `
         <div class="warn-row">
-          <div><b>${fmtDateShort(a.date)} ${esc(a.time_from)}</b> · ${esc(a.patient_name)}${a.price ? ` · ${money(priceNum(a.price))}` : ''}</div>
+          <div><b>${fmtDateShort(a.date)} ${esc(a.time_from)}</b> · ${esc(a.patient_name)}${multi() ? ` (${esc(a.doctor_name)})` : ''}${a.price ? ` · ${money(priceNum(a.price))}` : ''}</div>
           <div style="display:flex;gap:6px">
             <button class="btn btn-done" onclick="run(()=>setStatus(${a.id},'done'))">Був</button>
             <button class="btn" onclick="run(()=>setStatus(${a.id},'no_show'))">Ні</button>
@@ -1095,7 +1150,18 @@ function renderStatsView() {
       <div class="price">${money(x.sum)}</div>
     </div>`).join('') : '<div class="muted">Немає візитів зі статусом «Був»</div>';
 
-  return nav + `
+  const byDoctor = multi() && s.by_doctor ? `
+      <div class="panel">
+        <div class="block-title" style="margin-top:0">По лікарях</div>
+        ${s.by_doctor.map(d => `
+        <div class="proc-row" style="cursor:pointer" onclick="setDoctorFilter(${d.id})">
+          <div><div class="proc-name">${esc(d.name)} <span class="arrow">›</span></div>
+          <div class="proc-meta">${d.visits_done} ${plural(d.visits_done, 'візит', 'візити', 'візитів')} · скасувань/неявок ${d.missed} з ${d.total}</div></div>
+          <div class="price">${money(d.revenue)}</div>
+        </div>`).join('')}
+      </div>` : '';
+
+  return nav + filter + `
     <div class="stats-wrap">
       <div class="tiles">
         <div class="tile green"><div class="tile-val">${money(s.revenue)}</div><div class="tile-lbl">Дохід (візити «Був»)</div></div>
@@ -1105,6 +1171,7 @@ function renderStatsView() {
         <div class="tile"><div class="tile-val">${s.new_patients}</div><div class="tile-lbl">Нових пацієнтів</div></div>
         <div class="tile"><div class="tile-val">${money(s.expected)}</div><div class="tile-lbl">Ще заплановано</div></div>
       </div>
+      ${byDoctor}
       ${unmarked}
       <div class="panel">
         <div class="block-title" style="margin-top:0">Дохід за 6 місяців</div>
@@ -1153,30 +1220,51 @@ async function shareLink(link) {
   if (navigator.share) {
     try { await navigator.share({ text: link }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
-  try { await navigator.clipboard.writeText(link); toast('Посилання скопійовано'); }
-  catch { prompt('Скопіюйте посилання:', link); }
+  try { await navigator.clipboard.writeText(link); toast('Скопійовано'); }
+  catch { prompt('Скопіюйте:', link); }
 }
 
 // ─── Settings, export, backup ───
 async function openSettings() {
   state.modal = 'settings';
   render();
-  await run(async () => { state.settings = await api.get('/api/settings'); if (state.modal === 'settings') render(); });
+  await run(async () => { [state.settings, state.doctors] = await Promise.all([api.get('/api/settings'), api.get('/api/doctors')]); if (state.modal === 'settings') render(); });
 }
 function renderSettingsModal() {
   const s = state.settings;
   const security = !s ? '' : (s.pinRequired
     ? `<div class="set-note ok">🔒 Вхід захищено PIN-кодом</div><button class="btn" onclick="doLogout()">Вийти з додатку</button>`
     : `<div class="set-note bad">⚠️ PIN не встановлено — додаток відкривається без пароля. Додайте змінну APP_PIN у Railway.</div>`);
-  const bot = !s ? '' : (s.doctorConnected
-    ? `<div class="set-note ok">✈️ Лікар підключений до бота — щоночі о 23:00 приходить резервна копія</div>`
-    : `<div class="set-note bad">Лікар ще не підключений до бота — резервні копії в Telegram не надсилаються</div>`);
+  const bot = !s ? '' : (s.backupConnected
+    ? `<div class="set-note ok">✈️ Копії приходять адміністраторам у Telegram: щодня о 23:00 і протягом дня, якщо були зміни</div>`
+    : `<div class="set-note bad">Жоден адміністратор не підключений до бота — резервні копії в Telegram не надсилаються</div>`);
+  const myTg = !s ? '' : `
+    <div class="set-section">
+      <div class="set-title">Мій Telegram</div>
+      ${s.me.has_telegram
+        ? `<div class="set-note ok">✈️ Підключено — сповіщення приходять</div>`
+        : `<div class="set-note bad">Не підключено — ви не отримуєте сповіщень про підтвердження й скасування</div>`}
+      <button class="btn" onclick="connectMyTelegram()">${s.me.has_telegram ? 'Підключити інший Telegram' : '📲 Підключити мій Telegram'}</button>
+    </div>`;
+  const doctorsBlock = !isAdmin() ? '' : `
+    <div class="set-section">
+      <div class="set-title">Лікарі</div>
+      ${state.doctors.map(d => `
+        <button class="doc-row ${d.active ? '' : 'off'}" onclick="openDoctor(${d.id})">
+          <span><span class="doc-row-name">${esc(d.name)}</span><br>
+          <span class="muted">${d.active ? (d.role === 'admin' ? 'Бачить усіх' : 'Бачить тільки своє') : 'Доступ вимкнено'}${d.active ? (d.has_telegram ? ' · Telegram ✓' : ' · без Telegram') : ''}</span></span>
+          <span class="arrow">›</span>
+        </button>`).join('')}
+      <button class="btn btn-done" onclick="openDoctor(null)">+ Додати лікаря</button>
+    </div>`;
   return modalWrap('Налаштування', `
+    ${myTg}
+    ${doctorsBlock}
     <div class="set-section">
       <div class="set-title">Безпека</div>
       ${security}
     </div>
-    <div class="set-section">
+    ${!isAdmin() ? '' : `<div class="set-section">
       <div class="set-title">Резервна копія</div>
       ${bot}
       <div class="action-list" style="margin-top:0">
@@ -1184,7 +1272,7 @@ function renderSettingsModal() {
         <button class="btn" onclick="downloadFile('/api/backup', 'bakulina-backup-${todayKey()}.json', 'application/json')">💾 Завантажити копію (файл)</button>
         <button class="btn btn-danger" onclick="$('restore-file').click()">♻️ Відновити з файлу</button>
       </div>
-    </div>
+    </div>`}
     <div class="set-section">
       <div class="set-title">Експорт в Excel</div>
       <div class="action-list" style="margin-top:0">
@@ -1193,6 +1281,101 @@ function renderSettingsModal() {
       </div>
     </div>
   `);
+}
+async function connectMyTelegram() {
+  await run(async () => {
+    state.qrData = await api.get(`/api/telegram/doctor-link/${state.me.id}`);
+    state.qrTitle = 'Підключити мій Telegram';
+    state.qrDesc = 'Відкрийте посилання на своєму телефоні й натисніть Start. Нікому його не пересилайте: воно підключає сповіщення саме на ваше ім\u2019я.';
+    state.qrBack = null;
+    state.modal = 'qr';
+    render();
+  });
+}
+
+// ─── Doctors (admins) ───
+function openDoctor(id) {
+  state.doctorTarget = id ? state.doctors.find(d => d.id === id) : null;
+  state.modal = 'doctor';
+  render();
+}
+function renderDoctorModal() {
+  const d = state.doctorTarget;
+  const role = d ? d.role : 'doctor';
+  const fixed = d && d.is_owner;
+  return modalWrap(d ? esc(d.name) : 'Новий лікар', `
+    <label class="form-label">Ім'я (його бачить пацієнт у нагадуванні)</label>
+    <input class="form-input" id="d-name" value="${esc(d ? d.name : '')}" placeholder="Наприклад: Анна Коваль" />
+    ${fixed ? '' : `
+    <label class="form-label">Доступ</label>
+    <select class="form-input" id="d-role">
+      <option value="doctor" ${role === 'doctor' ? 'selected' : ''}>Тільки свої пацієнти й дохід</option>
+      <option value="admin" ${role === 'admin' ? 'selected' : ''}>Адміністратор: бачить і записує всіх</option>
+    </select>`}
+    <button class="btn-save" id="d-save" onclick="saveDoctor()">${d ? 'Зберегти' : 'Додати й отримати PIN'}</button>
+    ${d && !fixed ? `<div class="action-list">
+      ${d.active ? `<button class="btn" onclick="newDoctorPin()">🔑 Новий PIN і запрошення</button>` : ''}
+      ${d.id === state.me.id ? '' : `<button class="btn ${d.active ? 'btn-danger' : 'btn-done'}" onclick="toggleDoctor()">${d.active ? 'Вимкнути доступ' : 'Увімкнути доступ'}</button>`}
+    </div>` : ''}
+    ${fixed ? '<div class="hint" style="margin-top:12px">PIN цього лікаря змінюється в Railway (APP_PIN)</div>' : ''}
+  `, "state.modal='settings';render()");
+}
+async function saveDoctor() {
+  const d = state.doctorTarget;
+  const name = $('d-name').value.trim();
+  if (!name) { toast("Вкажіть ім'я"); return; }
+  const body = { name, role: $('d-role') ? $('d-role').value : undefined };
+  $('d-save').disabled = true;
+  await run(async () => {
+    if (d) {
+      await api.put(`/api/doctors/${d.id}`, body);
+      if (d.id === state.me.id) state.me.name = name;
+      toast('Збережено');
+      openSettings();
+      loadDay();
+    } else {
+      const r = await api.post('/api/doctors', body);
+      await showInvite(r.doctor, r.pin);
+    }
+  });
+  if ($('d-save')) $('d-save').disabled = false;
+}
+async function toggleDoctor() {
+  const d = state.doctorTarget;
+  if (d.active && !confirm(`Вимкнути доступ для «${d.name}»? Записи й статистика залишаться, але увійти в додаток лікар не зможе.`)) return;
+  await run(async () => {
+    await api.put(`/api/doctors/${d.id}`, { active: !d.active });
+    toast(d.active ? 'Доступ вимкнено' : 'Доступ увімкнено');
+    openSettings();
+  });
+}
+async function newDoctorPin() {
+  const d = state.doctorTarget;
+  if (d.has_pin && !confirm(`Створити новий PIN для «${d.name}»? Старий перестане діяти на всіх пристроях.`)) return;
+  await run(async () => {
+    const r = await api.post(`/api/doctors/${d.id}/pin`);
+    if (d.id === state.me.id) alert(`Ваш новий PIN: ${r.pin}\n\nЗапишіть його: зараз додаток попросить увійти знову.`);
+    await showInvite(d, r.pin);
+  });
+}
+async function showInvite(doctor, pin) {
+  let tg = '';
+  try { tg = (await api.get(`/api/telegram/doctor-link/${doctor.id}`)).link; } catch (e) { /* bot is off */ }
+  state.invite = {
+    name: doctor.name,
+    text: `${doctor.name}, це ваш доступ до додатку запису пацієнтів.\n\n1. Додаток: ${location.origin}\nPIN: ${pin}`
+      + (tg ? `\n\n2. Сповіщення в Telegram — відкрийте й натисніть Start: ${tg}` : '')
+      + `\n\nПосилання й PIN особисті, не пересилайте їх.`,
+  };
+  state.modal = 'invite';
+  render();
+}
+function renderInviteModal() {
+  return modalWrap('Запрошення для лікаря', `
+    <div class="set-note">PIN показується один раз. Надішліть цей текст лікарю особисто.</div>
+    <div class="invite">${esc(state.invite.text)}</div>
+    <button class="btn-save" onclick="shareLink(state.invite.text)">Надіслати / копіювати</button>
+  `, 'openSettings()');
 }
 async function sendBackupTelegram() {
   await run(async () => {
@@ -1234,7 +1417,7 @@ function onRestoreFile(input) {
       const r = await api.post('/api/restore', data);
       toast(`Відновлено: ${r.patients} пацієнтів, ${r.appointments} записів`);
       state.modal = null;
-      render();
+      await loadDoctors();
       await refreshAfterChange();
     });
   };
@@ -1262,6 +1445,8 @@ function renderModal() {
     case 'patient': return renderPatientModal();
     case 'merge': return state.patient ? renderMergeModal() : '';
     case 'qr': return renderQRModal();
+    case 'doctor': return renderDoctorModal();
+    case 'invite': return state.invite ? renderInviteModal() : '';
     case 'settings': return renderSettingsModal();
     default: return '';
   }

@@ -291,6 +291,29 @@
     .doc-row-name { font-size: 15px; font-weight: 700; }
     .invite { background: #f6f6f6; border-radius: 12px; padding: 14px; font-size: 14px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
 
+    /* Alerts, plans, payments */
+    .alert-box { background: #FFEBEE; border: 1px solid #F3B4B4; color: #A32626; border-radius: 12px; padding: 11px 14px; font-size: 14px; font-weight: 700; margin-bottom: 12px; white-space: pre-wrap; word-break: break-word; }
+    .card .alert-box { padding: 6px 10px; font-size: 13px; margin: 0 0 8px; border-radius: 9px; }
+    .tile.red { background: #FFEBEE; } .tile.red .tile-val { color: #A32626; }
+    .debt { color: #A32626; font-weight: 800; }
+    .p-debt { display: inline-block; margin-top: 6px; font-size: 12px; font-weight: 700; color: #A32626; background: #FFEBEE; padding: 2px 8px; border-radius: 8px; }
+    .plan { border: 1px solid var(--border); border-radius: 14px; padding: 14px; margin-bottom: 10px; }
+    .plan.closed { opacity: .7; }
+    .plan-head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; margin-bottom: 8px; }
+    .plan-title { font-size: 16px; font-weight: 800; }
+    .plan-field { display: flex; justify-content: space-between; gap: 14px; font-size: 14px; padding: 4px 0; }
+    .plan-field span:first-child { color: var(--text-muted); } .plan-field span:last-child { font-weight: 700; text-align: right; word-break: break-word; }
+    .progress { height: 8px; border-radius: 4px; background: var(--primary-bg); overflow: hidden; margin: 10px 0 6px; }
+    .progress div { height: 100%; background: var(--success); }
+    .plan-money { display: flex; justify-content: space-between; font-size: 13px; }
+    .plan details { margin-top: 8px; font-size: 13px; } .plan summary { cursor: pointer; font-weight: 700; color: var(--primary); }
+    .pay-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid #f0f0f0; }
+    .x-btn { border: none; background: #f2f2f2; border-radius: 8px; width: 34px; height: 34px; flex-shrink: 0; cursor: pointer; font-size: 13px; }
+    .pf { background: #f8f7fa; border-radius: 12px; padding: 10px; margin-bottom: 8px; }
+    .pf-top { display: flex; gap: 8px; margin-bottom: 6px; }
+    .pf-label { flex: 1; min-width: 0; border: none; background: none; font: 700 16px 'Nunito', sans-serif; color: var(--primary); outline: none; padding: 4px; border-bottom: 1px dashed #cfc6da; }
+    .pick { margin-top: 8px; }
+
     /* QR */
     .qr-container { text-align: center; padding: 10px 10px 0; }
     .qr-container img { max-width: 240px; width: 100%; border-radius: 12px; }
@@ -351,6 +374,9 @@ const state = {
   doctorFilter: 0,         // admins: 0 = all doctors
   doctorTarget: null,      // doctor being edited / invited
   invite: null,
+  planForm: null,          // { id, doctor_id, title, status, cost, fields }
+  planTemplates: [],
+  payPlan: null,
   tab: 'day',              // day | patients | stats
   calendarOpen: false,
   calMonth: null,          // Date (1st of month shown in calendar)
@@ -402,6 +428,17 @@ function toast(msg) {
   clearTimeout(toast._t);
   toast._t = setTimeout(() => el.classList.remove('show'), 2200);
 }
+
+const PLAN_STATUS = { active: '▶️ Триває', done: '✅ Завершено', cancelled: '❌ Скасовано' };
+const SOURCES = ['Instagram', 'Facebook', 'TikTok', 'Google', 'Рекомендація', 'Інший лікар', 'Сайт'];
+const alertBox = t => (t ? `<div class="alert-box">⚠️ ${esc(t)}</div>` : '');
+const sourceField = v => `
+    <label class="form-label">Звідки прийшов</label>
+    <input class="form-input" id="src-input" value="${esc(v || '')}" placeholder="Оберіть або впишіть своє" autocomplete="off" />
+    <div class="chips pick">${SOURCES.map(x => `<button type="button" class="chip" onclick="$('src-input').value=this.textContent">${x}</button>`).join('')}</div>`;
+const alertField = v => `
+    <label class="form-label">⚠️ Увага: алергії, протипоказання</label>
+    <input class="form-input" id="alert-input" value="${esc(v || '')}" placeholder="Наприклад: алергія на лідокаїн" autocomplete="off" />`;
 
 // ─── API ───
 async function request(method, url, body) {
@@ -677,6 +714,7 @@ function renderCard(a) {
         <button class="status-badge st-${a.status}" onclick="openStatus(${a.id})">${st.icon} ${st.label}</button>
       </div>
       <div class="card-name" onclick="openPatient(${a.patient_id})">${esc(a.patient_name)} <span class="arrow">›</span></div>
+      ${alertBox(a.patient_alert)}
       <div class="card-meta">
         ${multi() ? `<span class="doc-badge">${esc(a.doctor_name)}</span>` : ''}
         ${a.visit_type ? `<span class="type-badge">${esc(a.visit_type)}</span>` : ''}
@@ -684,6 +722,7 @@ function renderCard(a) {
       </div>
       ${a.patient_phone ? `<div class="card-line">📞 <a href="tel:${esc(a.patient_phone)}">${esc(a.patient_phone)}</a></div>` : ''}
       ${a.has_telegram ? `<div class="card-tg">✈️ Telegram підключено</div>` : ''}
+      ${a.plan_title ? `<div class="card-line">📋 За планом: ${esc(a.plan_title)}</div>` : ''}
       ${a.comment ? `<div class="card-comment">💬 ${esc(a.comment)}</div>` : ''}
       <div class="card-actions">
         ${off ? '' : `<button class="btn btn-done ${isDone ? 'active' : ''}" onclick="toggleDone(${a.id})">${isDone ? '✓ Був' : 'Був ✓'}</button>`}
@@ -734,11 +773,43 @@ function openForm(apptId, prefill) {
   state.form = {
     appt,
     prefill: prefill || null,
+    plans: null,
     origName: appt ? appt.patient_name : (prefill ? prefill.name : ''),
     origId: appt ? appt.patient_id : (prefill ? prefill.id : ''),
   };
   state.modal = 'form';
   render();
+  loadFormPlans();
+}
+// Active plans of the chosen patient: the visit price can count towards one of them
+async function loadFormPlans() {
+  const f = state.form;
+  const id = $('f-patient-id') && $('f-patient-id').value;
+  f.plans = null;
+  refreshPlanSelect();
+  if (!id) return;
+  try {
+    const d = await api.get(`/api/patients/${id}`);
+    if (state.form !== f || !$('f-patient-id') || $('f-patient-id').value !== String(id)) return;
+    f.plans = d.plans;
+    refreshPlanSelect();
+  } catch (e) { /* the form works without it */ }
+}
+function refreshPlanSelect() {
+  const box = $('f-plan-box');
+  if (!box) return;
+  const { plans, appt, prefill } = state.form;
+  const doctorId = $('f-doctor') ? Number($('f-doctor').value) : (appt ? appt.doctor_id : state.me.id);
+  const list = (plans || []).filter(p => p.doctor_id === doctorId && (p.status === 'active' || (appt && appt.plan_id === p.id)));
+  if (!list.length) { box.innerHTML = ''; return; }
+  const samePatient = appt && String(appt.patient_id) === $('f-patient-id').value;
+  const cur = samePatient ? appt.plan_id : (prefill && prefill.plan_id) || (list.length === 1 ? list[0].id : null);
+  box.innerHTML = `
+    <label class="form-label">Оплата за візит іде</label>
+    <select class="form-input" id="f-plan">
+      <option value="">Окремо, не в план</option>
+      ${list.map(p => `<option value="${p.id}" ${p.id === cur ? 'selected' : ''}>У план: ${esc(p.title)}${p.debt ? ` (борг ${money(p.debt)})` : ''}</option>`).join('')}
+    </select>`;
 }
 function renderFormModal() {
   const { appt: a, prefill: p } = state.form;
@@ -757,7 +828,7 @@ function renderFormModal() {
   };
   const doctorField = !multi() ? '' : `
     <label class="form-label">Лікар</label>
-    <select class="form-input" id="f-doctor">${state.doctors.filter(d => d.active || d.id === v.doctor).map(d =>
+    <select class="form-input" id="f-doctor" onchange="refreshPlanSelect()">${state.doctors.filter(d => d.active || d.id === v.doctor).map(d =>
       `<option value="${d.id}" ${d.id === v.doctor ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select>`;
   return modalWrap(isEdit ? 'Редагувати запис' : 'Новий запис', `
     ${doctorField}
@@ -784,6 +855,7 @@ function renderFormModal() {
 
     <label class="form-label">Ціна (грн)</label>
     <input class="form-input" id="f-price" value="${esc(v.price)}" placeholder="0" inputmode="decimal" />
+    <div id="f-plan-box"></div>
 
     <label class="form-label">Коментар</label>
     <textarea class="form-input" id="f-comment" placeholder="Додатковий коментар…">${esc(v.comment)}</textarea>
@@ -799,6 +871,8 @@ function onNameInput(value) {
   const keepId = f.origId && value.trim() === String(f.origName).trim();
   $('f-patient-id').value = keepId ? f.origId : '';
   $('f-linked').textContent = keepId ? '✓ Картка пацієнта' : '';
+  if (!keepId) { f.plans = null; refreshPlanSelect(); }
+  else if (!f.plans) loadFormPlans();
   clearTimeout(searchTimer);
   const box = $('suggestions-box');
   if (value.trim().length < 2) { box.style.display = 'none'; box.innerHTML = ''; return; }
@@ -829,6 +903,7 @@ function selectSuggestion(id) {
   state.form.origId = s.id;
   const b = $('suggestions-box');
   b.style.display = 'none'; b.innerHTML = '';
+  loadFormPlans();
 }
 
 async function submitForm() {
@@ -850,6 +925,7 @@ async function submitForm() {
     visit_type: $('f-type').value.trim(),
     price: $('f-price').value.trim(),
     comment: $('f-comment').value.trim(),
+    plan_id: $('f-plan') ? (Number($('f-plan').value) || null) : undefined,
   };
   const btn = $('f-save');
   btn.disabled = true;
@@ -883,7 +959,7 @@ async function deleteAppointment(id) {
 
 // ─── Patients list ───
 function renderPatientsView() {
-  const sorts = [['name', 'А–Я'], ['last', 'Останній візит'], ['spent', 'Сума']];
+  const sorts = [['name', 'А–Я'], ['last', 'Останній візит'], ['spent', 'Сума'], ['debt', 'Борг']];
   return `
     <div class="section-head">
       <input id="p-search" class="form-input search" placeholder="🔍 Ім'я або телефон" value="${esc(state.patientQuery)}"
@@ -894,7 +970,7 @@ function renderPatientsView() {
     </div>
     <div id="patients-count" class="count-line"></div>
     <div id="patients-list" class="list"></div>
-    <button class="fab" onclick="openForm()">+</button>`;
+    <button class="fab" onclick="openNewPatient()" title="Новий пацієнт">+</button>`;
 }
 function renderPatientsList() {
   const el = $('patients-list');
@@ -915,7 +991,9 @@ function renderPatientsList() {
       <div class="p-sub">
         ${p.phone ? esc(p.phone) + ' · ' : ''}${p.visits_done} ${plural(p.visits_done, 'візит', 'візити', 'візитів')}${p.last_visit ? ` · останній ${fmtDateShort(p.last_visit)}` : ''}
       </div>
-      ${p.next_visit ? `<div class="p-next">Наступний: ${fmtDate(p.next_visit)}</div>` : ''}
+      ${p.next_visit ? `<span class="p-next">Наступний: ${fmtDate(p.next_visit)}</span>` : ''}
+      ${p.debt ? `<span class="p-debt">Борг ${money(p.debt)}</span>` : ''}
+      ${p.alert ? `<span class="p-debt">⚠️ ${esc(p.alert)}</span>` : ''}
     </div>`).join('');
 }
 let pSearchTimer = null;
@@ -928,6 +1006,50 @@ function setPatientSort(k) {
   state.patientSort = k;
   render();
   run(loadPatients);
+}
+
+// ─── New patient (no appointment) ───
+function openNewPatient() {
+  state.modal = 'newpatient';
+  render();
+}
+function renderNewPatientModal() {
+  const cur = state.me.id;
+  return modalWrap('Новий пацієнт', `
+    ${!multi() ? '' : `
+    <label class="form-label">Лікар</label>
+    <select class="form-input" id="np-doctor">${state.doctors.filter(d => d.active).map(d =>
+      `<option value="${d.id}" ${d.id === cur ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select>`}
+    <label class="form-label">ПІБ пацієнта</label>
+    <input class="form-input" id="np-name" placeholder="Прізвище Ім'я По батькові" autocomplete="off" />
+    <label class="form-label">Телефон</label>
+    <input class="form-input" id="np-phone" type="tel" placeholder="0661234567" autocomplete="off" />
+    ${alertField('')}
+    ${sourceField('')}
+    <label class="form-label">Нотатки</label>
+    <textarea class="form-input" id="np-notes" placeholder="Побажання, особливості лікування…"></textarea>
+    <button class="btn-save" id="np-save" onclick="saveNewPatient()">Додати пацієнта</button>
+    <div class="hint" style="text-align:center;margin-top:8px">Без запису на прийом. Записати можна будь-коли з картки.</div>
+  `);
+}
+async function saveNewPatient() {
+  const name = $('np-name').value.trim();
+  if (!name) { toast('Введіть ПІБ пацієнта'); return; }
+  const btn = $('np-save');
+  btn.disabled = true;
+  try {
+    const r = await api.post('/api/patients', {
+      name, phone: $('np-phone').value.trim(), notes: $('np-notes').value.trim(),
+      alert: $('alert-input').value.trim(), source: $('src-input').value.trim(),
+      doctor_id: $('np-doctor') ? Number($('np-doctor').value) : undefined,
+    });
+    toast(r.existed ? 'Такий пацієнт уже є — відкрито його картку' : 'Пацієнта додано');
+    openPatient(r.id);
+    loadPatients().catch(() => {});
+  } catch (e) {
+    btn.disabled = false;
+    if (e.message !== 'unauthorized') toast(e.message);
+  }
 }
 
 // ─── Patient card ───
@@ -949,19 +1071,24 @@ function renderPatientModal() {
     <input class="form-input" id="pe-name" value="${esc(p.name)}" />
     <label class="form-label">Телефон</label>
     <input class="form-input" id="pe-phone" type="tel" value="${esc(p.phone || '')}" />
+    ${alertField(p.alert)}
+    ${sourceField(p.source)}
     <div class="form-row" style="margin-top:12px">
       <div><button class="btn" style="width:100%;padding:11px" onclick="state.patientEdit=false;render()">Скасувати</button></div>
       <div><button class="btn btn-done active" style="width:100%;padding:11px" onclick="savePatientInfo()">Зберегти</button></div>
     </div>` : `
     <div class="pc-head">
+      ${alertBox(p.alert)}
       <div class="pc-contacts">
         ${p.phone ? `<span>📞 <a href="tel:${esc(p.phone)}">${esc(p.phone)}</a></span>` : '<span class="muted">Телефон не вказано</span>'}
         <span>${p.has_telegram ? '✈️ Telegram підключено' : `<a href="#" onclick="showPatientQR(${p.id});return false">📲 Підключити Telegram</a>`}</span>
+        ${p.source ? `<span>🧭 Звідки: ${esc(p.source)}</span>` : ''}
       </div>
     </div>`;
 
   const tiles = `
     <div class="tiles">
+      ${p.debt ? `<div class="tile red" style="grid-column:1/-1"><div class="tile-val">${money(p.debt)}</div><div class="tile-lbl">Борг</div></div>` : ''}
       <div class="tile green"><div class="tile-val">${money(p.total_spent)}</div><div class="tile-lbl">${isAdmin() ? 'Залишив за весь час' : 'Залишив у вас'}</div></div>
       <div class="tile"><div class="tile-val">${p.visits_done}</div><div class="tile-lbl">${plural(p.visits_done, 'Візит', 'Візити', 'Візитів')} (був)</div></div>
       <div class="tile"><div class="tile-val">${avg ? money(avg) : '—'}</div><div class="tile-lbl">Середній чек</div></div>
@@ -997,27 +1124,188 @@ function renderPatientModal() {
     ${head}
     ${state.patientEdit ? '' : `
       ${tiles}
+      <div class="block-title">Плани лікування</div>
+      ${d.plans.map(renderPlan).join('')}
+      <button class="btn btn-done" onclick="openPlan(null)">+ Новий план</button>
       <div class="block-title">Процедури</div>
       ${procs}
       <div class="block-title">Нотатки</div>
-      <textarea class="form-input" id="p-notes" placeholder="Алергії, побажання, особливості лікування…">${esc(p.notes || '')}</textarea>
+      <textarea class="form-input" id="p-notes" placeholder="Побажання, особливості лікування…">${esc(p.notes || '')}</textarea>
       <button class="btn" style="margin-top:8px" onclick="savePatientNotes()">Зберегти нотатки</button>
       <div class="block-title">Історія візитів <span class="muted">${d.appointments.length}</span></div>
       ${hist}
       <div class="action-list">
         <button class="btn btn-done active" style="text-align:center" onclick="newApptForPatient()">+ Новий запис</button>
-        <button class="btn" onclick="state.patientEdit=true;render()">✏️ Редагувати ПІБ / телефон</button>
+        <button class="btn" onclick="state.patientEdit=true;render()">✏️ Редагувати дані, алергії, джерело</button>
         ${isAdmin() ? `<button class="btn" onclick="openMerge()">🔗 Об'єднати з іншою карткою</button>
         <button class="btn btn-danger" onclick="deletePatient()">🗑 Видалити пацієнта</button>` : ''}
       </div>`}
   `);
 }
+// ─── Treatment plans ───
+const fieldValue = f => (f.type === 'date' ? fmtDate(f.value) : f.value);
+function renderPlan(p) {
+  const pct = p.cost ? Math.min(100, Math.round((p.paid / p.cost) * 100)) : 0;
+  return `
+    <div class="plan ${p.status === 'active' ? '' : 'closed'}">
+      <div class="plan-head">
+        <div><div class="plan-title">${esc(p.title)}</div>
+          <div class="muted">${PLAN_STATUS[p.status]}${multi() ? ` · ${esc(p.doctor_name)}` : ''}</div></div>
+        <button class="btn" onclick="openPlan(${p.id})">Змінити</button>
+      </div>
+      ${p.fields.filter(f => f.value).map(f => `<div class="plan-field"><span>${esc(f.label)}</span><span>${esc(fieldValue(f))}</span></div>`).join('')}
+      ${p.cost || p.paid ? `
+        ${p.cost ? `<div class="progress"><div style="width:${pct}%"></div></div>` : ''}
+        <div class="plan-money"><span>Внесено <b>${money(p.paid)}</b>${p.cost ? ` з ${money(p.cost)}` : ''}</span>
+          ${p.debt ? `<span class="debt">Борг ${money(p.debt)}</span>` : (p.cost && p.status !== 'cancelled' ? '<span style="color:var(--success);font-weight:700">Сплачено</span>' : '')}</div>` : ''}
+      ${p.entries.length ? `<details><summary>Оплати (${p.entries.length})</summary>
+        ${p.entries.map(x => `<div class="pay-row"><span>${fmtDate(x.date)}${x.comment ? ` · ${esc(x.comment)}` : ''}${x.payment_id ? '' : ' <span class="muted">(візит)</span>'}</span>
+          <span style="display:flex;gap:8px;align-items:center"><b>${money(x.amount)}</b>${x.payment_id ? `<button class="x-btn" onclick="deletePayment(${x.payment_id})">✕</button>` : ''}</span></div>`).join('')}
+      </details>` : ''}
+      ${p.status === 'cancelled' ? '' : `<button class="btn btn-done" style="margin-top:10px" onclick="openPayment(${p.id})">+ Внести оплату</button>`}
+    </div>`;
+}
+function backToPatient() {
+  state.modal = 'patient';
+  render();
+  run(() => loadPatient(state.patient.patient.id));
+}
+async function openPlan(id) {
+  const p = id ? state.patient.plans.find(x => x.id === id) : null;
+  await run(async () => {
+    if (!p) state.planTemplates = await api.get('/api/plans/templates');
+    state.planForm = p
+      ? { id: p.id, title: p.title, status: p.status, cost: p.cost || '', fields: p.fields.map(f => ({ ...f })) }
+      : { id: null, title: '', status: 'active', cost: '', doctor_id: state.me.id, fields: [] };
+    state.modal = 'plan';
+    render();
+  });
+}
+// Inputs → state, so adding or removing a field never loses what was typed
+function syncPlan() {
+  const f = state.planForm;
+  f.title = $('pl-title').value;
+  f.cost = $('pl-cost').value;
+  if ($('pl-status')) f.status = $('pl-status').value;
+  if ($('pl-doctor')) f.doctor_id = Number($('pl-doctor').value);
+  f.fields.forEach((x, i) => { x.label = $(`pf-l${i}`).value; x.value = $(`pf-v${i}`).value; });
+}
+function planRerender(change) {
+  syncPlan();
+  change(state.planForm);
+  const top = document.querySelector('.modal-card').scrollTop;
+  render();
+  document.querySelector('.modal-card').scrollTop = top;
+}
+function useTemplate(i) {
+  const t = state.planTemplates[i];
+  planRerender(f => {
+    f.title = t.title;
+    const old = f.fields.filter(x => x.value.trim());
+    f.fields = t.fields.map(x => ({ ...x, value: (old.find(o => o.label === x.label) || {}).value || '' }));
+    f.fields.push(...old.filter(o => !t.fields.some(x => x.label === o.label)));
+  });
+}
+function addPlanField(type) {
+  planRerender(f => f.fields.push({ label: '', type, value: '' }));
+  $(`pf-l${state.planForm.fields.length - 1}`).focus();
+}
+function renderPlanModal() {
+  const f = state.planForm;
+  return modalWrap(f.id ? 'План лікування' : 'Новий план', `
+    ${f.id ? '' : `<div class="muted" style="margin-bottom:6px">Оберіть напрям — поля підставляться, далі їх можна змінити</div>
+    <div class="chips">${state.planTemplates.map((t, i) => `<button class="chip ${t.title === f.title ? 'active' : ''}" onclick="useTemplate(${i})">${esc(t.title)}</button>`).join('')}</div>`}
+    ${!f.id && multi() ? `<label class="form-label">Лікар</label>
+    <select class="form-input" id="pl-doctor">${state.doctors.filter(d => d.active).map(d => `<option value="${d.id}" ${d.id === f.doctor_id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select>` : ''}
+    <label class="form-label">Назва плану</label>
+    <input class="form-input" id="pl-title" value="${esc(f.title)}" placeholder="Наприклад: Брекети, верхня щелепа" autocomplete="off" />
+    ${f.id ? `<label class="form-label">Статус</label>
+    <select class="form-input" id="pl-status">${Object.keys(PLAN_STATUS).map(k => `<option value="${k}" ${k === f.status ? 'selected' : ''}>${PLAN_STATUS[k]}</option>`).join('')}</select>` : ''}
+    <label class="form-label">Вартість лікування (грн)</label>
+    <input class="form-input" id="pl-cost" value="${esc(f.cost)}" placeholder="0" inputmode="decimal" autocomplete="off" />
+    <label class="form-label" style="margin-top:18px">Деталі плану</label>
+    ${f.fields.map((x, i) => `
+      <div class="pf">
+        <div class="pf-top"><input class="pf-label" id="pf-l${i}" value="${esc(x.label)}" placeholder="Назва поля" autocomplete="off" />
+          <button class="x-btn" title="Прибрати поле" onclick="planRerender(f=>f.fields.splice(${i},1))">✕</button></div>
+        <input class="form-input" id="pf-v${i}" type="${x.type === 'date' ? 'date' : 'text'}" value="${esc(x.value)}" autocomplete="off" />
+      </div>`).join('')}
+    <div style="display:flex;gap:8px"><button class="btn" onclick="addPlanField('text')">+ Поле</button><button class="btn" onclick="addPlanField('date')">+ Дата</button></div>
+    <button class="btn-save" id="pl-save" onclick="savePlan()">${f.id ? 'Зберегти' : 'Створити план'}</button>
+    ${f.id ? '<button class="btn-delete" onclick="deletePlan()">Видалити план</button>' : ''}
+  `, 'backToPatient()');
+}
+async function savePlan() {
+  syncPlan();
+  const f = state.planForm;
+  if (!f.title.trim()) { toast('Вкажіть назву плану'); return; }
+  if (f.fields.some(x => !x.label.trim() && x.value.trim())) { toast('Вкажіть назву поля'); return; }
+  $('pl-save').disabled = true;
+  await run(async () => {
+    if (f.id) await api.put(`/api/plans/${f.id}`, f);
+    else await api.post(`/api/patients/${state.patient.patient.id}/plans`, f);
+    toast('План збережено');
+    backToPatient();
+    if (state.tab === 'patients') loadPatients().catch(() => {});
+  });
+  if ($('pl-save')) $('pl-save').disabled = false;
+}
+async function deletePlan() {
+  const p = state.patient.plans.find(x => x.id === state.planForm.id);
+  const own = p.entries.filter(x => x.payment_id).length;
+  if (!confirm(`Видалити план «${p.title}»${own ? ` і внесені в нього оплати (${own})` : ''}? Візити залишаться.`)) return;
+  await run(async () => {
+    await api.del(`/api/plans/${p.id}`);
+    toast('План видалено');
+    backToPatient();
+    refreshAfterChange();
+  });
+}
+function openPayment(id) {
+  state.payPlan = state.patient.plans.find(x => x.id === id);
+  state.modal = 'payment';
+  render();
+}
+function renderPaymentModal() {
+  const p = state.payPlan;
+  return modalWrap('Внести оплату', `
+    <div class="muted" style="margin:-8px 0 6px">${esc(p.title)}${p.debt ? ` · борг ${money(p.debt)}` : ''}</div>
+    <label class="form-label">Сума (грн)</label>
+    <input class="form-input" id="pay-amount" inputmode="decimal" placeholder="0" autocomplete="off" />
+    <label class="form-label">Дата</label>
+    <input class="form-input" id="pay-date" type="date" value="${todayKey()}" />
+    <label class="form-label">Коментар</label>
+    <input class="form-input" id="pay-comment" placeholder="Наприклад: аванс" autocomplete="off" />
+    <button class="btn-save" id="pay-save" onclick="savePayment()">Зберегти оплату</button>
+    <div class="hint" style="margin-top:10px">Якщо пацієнт платить на прийомі, ціну вказуйте в самому візиті. Вносити її ще й тут не потрібно, інакше сума порахується двічі.</div>
+  `, 'backToPatient()');
+}
+async function savePayment() {
+  $('pay-save').disabled = true;
+  await run(async () => {
+    await api.post(`/api/plans/${state.payPlan.id}/payments`, { amount: $('pay-amount').value, date: $('pay-date').value, comment: $('pay-comment').value.trim() });
+    toast('Оплату внесено');
+    backToPatient();
+    refreshAfterChange();
+  });
+  if ($('pay-save')) $('pay-save').disabled = false;
+}
+async function deletePayment(id) {
+  if (!confirm('Видалити цю оплату?')) return;
+  await run(async () => {
+    await api.del(`/api/payments/${id}`);
+    toast('Оплату видалено');
+    await loadPatient(state.patient.patient.id);
+    refreshAfterChange();
+  });
+}
+
 async function savePatientInfo() {
   const p = state.patient.patient;
   const name = $('pe-name').value.trim();
   if (!name) { toast('Вкажіть ПІБ'); return; }
   await run(async () => {
-    await api.put(`/api/patients/${p.id}`, { name, phone: $('pe-phone').value.trim() });
+    await api.put(`/api/patients/${p.id}`, { name, phone: $('pe-phone').value.trim(), alert: $('alert-input').value.trim(), source: $('src-input').value.trim() });
     state.patientEdit = false;
     toast('Збережено');
     await refreshAfterChange();
@@ -1164,12 +1452,13 @@ function renderStatsView() {
   return nav + filter + `
     <div class="stats-wrap">
       <div class="tiles">
-        <div class="tile green"><div class="tile-val">${money(s.revenue)}</div><div class="tile-lbl">Дохід (візити «Був»)</div></div>
+        <div class="tile green"><div class="tile-val">${money(s.revenue)}</div><div class="tile-lbl">Дохід${s.plan_payments ? ` (з них оплати планів ${money(s.plan_payments)})` : ' (візити «Був»)'}</div></div>
         <div class="tile"><div class="tile-val">${s.visits_done}</div><div class="tile-lbl">${plural(s.visits_done, 'Візит', 'Візити', 'Візитів')}</div></div>
         <div class="tile"><div class="tile-val">${s.avg_check ? money(s.avg_check) : '—'}</div><div class="tile-lbl">Середній чек</div></div>
         <div class="tile"><div class="tile-val">${s.cancel_rate}%</div><div class="tile-lbl">Скасування й неявки (${s.cancelled + s.no_show} з ${s.total})</div></div>
         <div class="tile"><div class="tile-val">${s.new_patients}</div><div class="tile-lbl">Нових пацієнтів</div></div>
         <div class="tile"><div class="tile-val">${money(s.expected)}</div><div class="tile-lbl">Ще заплановано</div></div>
+        ${s.debt ? `<div class="tile red" style="grid-column:1/-1;cursor:pointer" onclick="state.patientSort='debt';setTab('patients')"><div class="tile-val">${money(s.debt)}</div><div class="tile-lbl">Борг пацієнтів зараз ›</div></div>` : ''}
       </div>
       ${byDoctor}
       ${unmarked}
@@ -1181,6 +1470,12 @@ function renderStatsView() {
         <div class="block-title" style="margin-top:0">Процедури за місяць</div>
         ${procs}
       </div>
+      ${s.sources.length ? `<div class="panel">
+        <div class="block-title" style="margin-top:0">Звідки пацієнти</div>
+        ${s.sources.map(x => `<div class="proc-row">
+          <div><div class="proc-name">${esc(x.name)}</div><div class="proc-meta">нових: ${x.new_patients}</div></div>
+          <div class="price">${money(x.revenue)}</div></div>`).join('')}
+      </div>` : ''}
     </div>`;
 }
 
@@ -1278,6 +1573,7 @@ function renderSettingsModal() {
       <div class="action-list" style="margin-top:0">
         <button class="btn" onclick="downloadFile('/api/export/patients.csv', 'patients-${todayKey()}.csv', 'text/csv')">👥 Пацієнти</button>
         <button class="btn" onclick="downloadFile('/api/export/appointments.csv', 'appointments-${todayKey()}.csv', 'text/csv')">📋 Усі записи</button>
+        <button class="btn" onclick="downloadFile('/api/export/plans.csv', 'plans-${todayKey()}.csv', 'text/csv')">🦷 Плани й борги</button>
       </div>
     </div>
   `);
@@ -1443,6 +1739,9 @@ function renderModal() {
     case 'form': return renderFormModal();
     case 'status': return renderStatusModal();
     case 'patient': return renderPatientModal();
+    case 'newpatient': return renderNewPatientModal();
+    case 'plan': return state.planForm ? renderPlanModal() : '';
+    case 'payment': return state.payPlan ? renderPaymentModal() : '';
     case 'merge': return state.patient ? renderMergeModal() : '';
     case 'qr': return renderQRModal();
     case 'doctor': return renderDoctorModal();

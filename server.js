@@ -129,6 +129,38 @@ if (!hadDoctors) {
     setSetting("legacy_patient_max_id", max);
   })();
 }
+// Patients added by hand: visible to that doctor even before the first appointment
+db.exec(`CREATE TABLE IF NOT EXISTS patient_doctors (
+  patient_id INTEGER NOT NULL,
+  doctor_id INTEGER NOT NULL,
+  PRIMARY KEY (patient_id, doctor_id)
+)`);
+
+// Treatment plans (free-form fields) and payments towards them
+addColumn("patients", "alert", "TEXT");
+addColumn("patients", "source", "TEXT");
+addColumn("appointments", "plan_id", "INTEGER");
+db.exec(`
+  CREATE TABLE IF NOT EXISTS plans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    patient_id INTEGER NOT NULL,
+    doctor_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    cost REAL NOT NULL DEFAULT 0,
+    fields TEXT NOT NULL DEFAULT '[]',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE TABLE IF NOT EXISTS payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    plan_id INTEGER NOT NULL,
+    date TEXT NOT NULL,
+    amount REAL NOT NULL,
+    comment TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+`);
+
 const getOwner = () => db.prepare("SELECT * FROM doctors WHERE is_owner = 1").get();
 const getDoctor = (id) => db.prepare("SELECT * FROM doctors WHERE id = ?").get(Number(id));
 db.prepare("UPDATE appointments SET doctor_id = ? WHERE doctor_id IS NULL").run(getOwner().id);
@@ -206,11 +238,13 @@ const httpError = (status, message) => Object.assign(new Error(message), { statu
 const APPT_SELECT = `
   SELECT a.id, a.patient_id, a.date, a.time_from, a.time_to, a.visit_type, a.price, a.comment,
          a.status, a.reminder_sent, a.created_at, a.doctor_id, d.name AS doctor_name,
+         a.plan_id, pl.title AS plan_title, p.alert AS patient_alert,
          p.name AS patient_name, p.phone AS patient_phone,
          (p.telegram_chat_id IS NOT NULL) AS has_telegram
   FROM appointments a
   JOIN patients p ON p.id = a.patient_id
-  LEFT JOIN doctors d ON d.id = a.doctor_id`;
+  LEFT JOIN doctors d ON d.id = a.doctor_id
+  LEFT JOIN plans pl ON pl.id = a.plan_id`;
 const getAppt = (id) => db.prepare(`${APPT_SELECT} WHERE a.id = ?`).get(id);
 const getPatientRow = (id) => db.prepare("SELECT * FROM patients WHERE id = ?").get(id);
 
@@ -220,6 +254,8 @@ function publicPatient(p) {
     name: p.name,
     phone: p.phone,
     notes: p.notes,
+    alert: p.alert,
+    source: p.source,
     created_at: p.created_at,
     has_telegram: !!p.telegram_chat_id,
   };
@@ -242,7 +278,10 @@ function apptFor(req, id) {
   return a;
 }
 const treats = (doctorId, patientId) =>
-  !!db.prepare("SELECT 1 FROM appointments WHERE doctor_id = ? AND patient_id = ? LIMIT 1").get(doctorId, patientId);
+  !!db.prepare("SELECT 1 FROM appointments WHERE doctor_id = ? AND patient_id = ? LIMIT 1").get(doctorId, patientId) ||
+  !!db.prepare("SELECT 1 FROM patient_doctors WHERE doctor_id = ? AND patient_id = ?").get(doctorId, patientId);
+const linkPatient = (patientId, doctorId) =>
+  db.prepare("INSERT OR IGNORE INTO patient_doctors (patient_id, doctor_id) VALUES (?, ?)").run(patientId, doctorId);
 function patientFor(req, id) {
   const p = getPatientRow(Number(id));
   if (!p || (!isAdmin(req) && !treats(req.doctor.id, p.id))) throw httpError(404, "Пацієнта не знайдено");
@@ -254,6 +293,81 @@ function pickDoctor(req, fallbackId) {
   const d = getDoctor(id);
   if (!d || (!d.active && id !== fallbackId)) throw httpError(400, "Лікаря не знайдено");
   return id;
+}
+
+// ── Plans and money ──
+// Paid towards a plan = separate payments + prices of "done" visits assigned to it.
+const PLAN_STATUSES = ["active", "done", "cancelled"];
+const PLAN_TEMPLATES = [
+  ["Ортодонтія", ["Система", "Етап", "*Дата встановлення", "*Планова дата зняття"]],
+  ["Імплантація", ["Зуби", "Система імпланта", "Етап", "*Дата встановлення", "*Планова дата коронки"]],
+  ["Протезування", ["Зуби", "Конструкція", "Матеріал", "Етап", "*Планова дата здачі"]],
+  ["Терапія", ["Зуби", "Діагноз", "Етап", "*Планове завершення"]],
+  ["Інше", ["Етап"]],
+].map(([title, f]) => ({
+  title,
+  fields: f.map((l) => ({ label: l.replace("*", ""), type: l.startsWith("*") ? "date" : "text" })),
+}));
+
+function loadPlans({ doctorId = null, patientId = null } = {}) {
+  const plans = db
+    .prepare(
+      `SELECT pl.*, d.name AS doctor_name FROM plans pl LEFT JOIN doctors d ON d.id = pl.doctor_id
+       WHERE (? IS NULL OR pl.doctor_id = ?) AND (? IS NULL OR pl.patient_id = ?)
+       ORDER BY pl.status = 'active' DESC, pl.id DESC`
+    )
+    .all(doctorId, doctorId, patientId, patientId);
+  const byId = new Map(plans.map((p) => [p.id, { ...p, fields: JSON.parse(p.fields), entries: [], paid: 0 }]));
+  const add = (planId, entry) => {
+    const p = byId.get(planId);
+    if (!p || !entry.amount) return;
+    p.entries.push(entry);
+    p.paid += entry.amount;
+  };
+  for (const x of db.prepare("SELECT * FROM payments").all()) {
+    add(x.plan_id, { payment_id: x.id, date: x.date, amount: x.amount, comment: x.comment });
+  }
+  for (const a of db.prepare("SELECT plan_id, date, price, visit_type FROM appointments WHERE plan_id IS NOT NULL AND status = 'done'").all()) {
+    add(a.plan_id, { payment_id: null, date: a.date, amount: priceNum(a.price), comment: a.visit_type });
+  }
+  return [...byId.values()].map((p) => ({
+    ...p,
+    entries: p.entries.sort((a, b) => b.date.localeCompare(a.date)),
+    debt: p.status === "cancelled" ? 0 : Math.max(0, p.cost - p.paid),
+  }));
+}
+function loadPayments(doctorId = null) {
+  return db
+    .prepare(
+      `SELECT x.*, pl.doctor_id, pl.patient_id, pl.title AS plan_title FROM payments x JOIN plans pl ON pl.id = x.plan_id
+       WHERE ? IS NULL OR pl.doctor_id = ? ORDER BY x.date, x.id`
+    )
+    .all(doctorId, doctorId);
+}
+function planFor(req, id) {
+  const p = db.prepare("SELECT * FROM plans WHERE id = ?").get(Number(id));
+  if (!p || (!isAdmin(req) && p.doctor_id !== req.doctor.id)) throw httpError(404, "План не знайдено");
+  return p;
+}
+// A visit can only count towards a plan of the same patient and the same doctor
+function validPlan(planId, patientId, doctorId) {
+  const p = planId ? db.prepare("SELECT * FROM plans WHERE id = ?").get(Number(planId)) : null;
+  return p && p.patient_id === Number(patientId) && p.doctor_id === Number(doctorId) ? p.id : null;
+}
+function planInput(b) {
+  const title = String(b.title || "").trim().slice(0, 100);
+  if (!title) throw httpError(400, "Вкажіть назву плану");
+  const cost = priceNum(b.cost);
+  if (cost < 0) throw httpError(400, "Невірна вартість");
+  const fields = (Array.isArray(b.fields) ? b.fields : [])
+    .slice(0, 40)
+    .map((f) => ({
+      label: String((f && f.label) || "").trim().slice(0, 100),
+      type: f && f.type === "date" ? "date" : "text",
+      value: String((f && f.value) || "").trim().slice(0, 1000),
+    }))
+    .filter((f) => f.label);
+  return { title, cost, fields: JSON.stringify(fields), status: PLAN_STATUSES.includes(b.status) ? b.status : "active" };
 }
 
 // Aggregate stats per patient. With a doctorId: only that doctor's patients and visits.
@@ -274,7 +388,16 @@ function patientSummaries(doctorId = null) {
       last_visit: null,
       next_visit: null,
       first_date: null,
+      debt: 0,
     });
+  }
+  for (const pl of loadPlans({ doctorId })) {
+    const s = map.get(pl.patient_id);
+    if (s) s.debt += pl.debt;
+  }
+  for (const x of loadPayments(doctorId)) {
+    const s = map.get(x.patient_id);
+    if (s) s.total_spent += x.amount;
   }
   for (const a of appts) {
     const s = map.get(a.patient_id);
@@ -292,7 +415,11 @@ function patientSummaries(doctorId = null) {
     }
   }
   const all = [...map.values()];
-  return doctorId ? all.filter((p) => p.total_appts > 0) : all;
+  if (!doctorId) return all;
+  const added = new Set(
+    db.prepare("SELECT patient_id FROM patient_doctors WHERE doctor_id = ?").all(doctorId).map((r) => r.patient_id)
+  );
+  return all.filter((p) => p.total_appts > 0 || added.has(p.id));
 }
 
 function filterPatients(list, q) {
@@ -317,6 +444,11 @@ function resolvePatient(req) {
   }
   const name = String(body.patient_name || "").trim();
   if (!name) throw httpError(400, "Вкажіть ПІБ пацієнта");
+  return findOrCreatePatient(req, name, phone).id;
+}
+
+// Same name (and phone) → the existing card, otherwise a new one
+function findOrCreatePatient(req, name, phone) {
   const ph = digits(phone);
   const match = db
     .prepare("SELECT id, name, phone FROM patients")
@@ -331,10 +463,12 @@ function resolvePatient(req) {
     );
   if (match) {
     if (phone && !match.phone) db.prepare("UPDATE patients SET phone = ? WHERE id = ?").run(phone, match.id);
-    return match.id;
+    return { id: match.id, existed: true };
   }
-  return db.prepare("INSERT INTO patients (name, phone, link_code) VALUES (?, ?, ?)").run(name, phone || null, newCode())
-    .lastInsertRowid;
+  const id = db
+    .prepare("INSERT INTO patients (name, phone, link_code) VALUES (?, ?, ?)")
+    .run(name, phone || null, newCode()).lastInsertRowid;
+  return { id: Number(id), existed: false };
 }
 
 function apptFields(b, fallbackStatus = "pending") {
@@ -357,11 +491,14 @@ function apptFields(b, fallbackStatus = "pending") {
 function buildBackup() {
   return {
     app: "bakulina-ortho",
-    version: 3,
+    version: 4,
     created_at: new Date().toISOString(),
     // PINs and personal link codes are deliberately not included
     doctors: db.prepare("SELECT id, name, role, is_owner, active, telegram_chat_id FROM doctors ORDER BY id").all(),
     patients: db.prepare("SELECT * FROM patients ORDER BY id").all(),
+    patient_doctors: db.prepare("SELECT * FROM patient_doctors ORDER BY patient_id, doctor_id").all(),
+    plans: db.prepare("SELECT * FROM plans ORDER BY id").all(),
+    payments: db.prepare("SELECT * FROM payments ORDER BY id").all(),
     appointments: db.prepare("SELECT * FROM appointments ORDER BY id").all(),
   };
 }
@@ -383,7 +520,7 @@ function saveLocalBackup(tag = "auto") {
 function dataHash(data) {
   return crypto
     .createHash("sha256")
-    .update(JSON.stringify([data.doctors, data.patients, data.appointments]))
+    .update(JSON.stringify([data.doctors, data.patients, data.patient_doctors, data.plans, data.payments, data.appointments]))
     .digest("hex");
 }
 
@@ -433,11 +570,21 @@ function restoreFrom(data) {
     throw httpError(400, "Файл пошкоджений: список лікарів");
   }
 
+  const plans = Array.isArray(data.plans) ? data.plans : [];
+  const planIds = new Set(plans.map((p) => p.id));
+  const payments = Array.isArray(data.payments) ? data.payments : [];
+  if (plans.some((p) => !patientIds.has(p.patient_id)) || payments.some((x) => !planIds.has(x.plan_id) || !isYmd(x.date))) {
+    throw httpError(400, "Файл пошкоджений: плани лікування");
+  }
+
   saveLocalBackup("before-restore");
 
   db.transaction(() => {
     db.prepare("DELETE FROM appointments").run();
     db.prepare("DELETE FROM patients").run();
+    db.prepare("DELETE FROM patient_doctors").run();
+    db.prepare("DELETE FROM payments").run();
+    db.prepare("DELETE FROM plans").run();
     if (doctors) {
       const current = new Map(db.prepare("SELECT * FROM doctors").all().map((d) => [d.id, d]));
       db.prepare("DELETE FROM doctors").run();
@@ -464,8 +611,8 @@ function restoreFrom(data) {
     const doctorIds = new Set(db.prepare("SELECT id FROM doctors").all().map((d) => d.id));
     const ownerId = getOwner().id;
     const insP = db.prepare(
-      `INSERT INTO patients (id, name, phone, telegram_chat_id, notes, link_code, created_at)
-       VALUES (@id, @name, @phone, @telegram_chat_id, @notes, @link_code, @created_at)`
+      `INSERT INTO patients (id, name, phone, telegram_chat_id, notes, alert, source, link_code, created_at)
+       VALUES (@id, @name, @phone, @telegram_chat_id, @notes, @alert, @source, @link_code, @created_at)`
     );
     for (const p of data.patients) {
       insP.run({
@@ -474,13 +621,29 @@ function restoreFrom(data) {
         phone: p.phone ?? null,
         telegram_chat_id: p.telegram_chat_id ?? null,
         notes: p.notes ?? null,
+        alert: p.alert ?? null,
+        source: p.source ?? null,
         link_code: p.link_code ?? newCode(),
         created_at: p.created_at ?? null,
       });
     }
+    for (const l of Array.isArray(data.patient_doctors) ? data.patient_doctors : []) {
+      if (patientIds.has(l.patient_id) && doctorIds.has(l.doctor_id)) linkPatient(l.patient_id, l.doctor_id);
+    }
+    for (const p of plans) {
+      const f = planInput({ ...p, fields: typeof p.fields === "string" ? JSON.parse(p.fields) : p.fields });
+      db.prepare(
+        "INSERT INTO plans (id, patient_id, doctor_id, title, status, cost, fields, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+      ).run(p.id, p.patient_id, doctorIds.has(p.doctor_id) ? p.doctor_id : ownerId, f.title, f.status, f.cost, f.fields, p.created_at ?? null);
+    }
+    for (const x of payments) {
+      db.prepare("INSERT INTO payments (id, plan_id, date, amount, comment, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(
+        x.id, x.plan_id, x.date, priceNum(x.amount), x.comment ?? null, x.created_at ?? null
+      );
+    }
     const insA = db.prepare(
-      `INSERT INTO appointments (id, patient_id, date, time_from, time_to, visit_type, price, comment, status, reminder_sent, doctor_id, created_at)
-       VALUES (@id, @patient_id, @date, @time_from, @time_to, @visit_type, @price, @comment, @status, @reminder_sent, @doctor_id, @created_at)`
+      `INSERT INTO appointments (id, patient_id, date, time_from, time_to, visit_type, price, comment, status, reminder_sent, doctor_id, plan_id, created_at)
+       VALUES (@id, @patient_id, @date, @time_from, @time_to, @visit_type, @price, @comment, @status, @reminder_sent, @doctor_id, @plan_id, @created_at)`
     );
     for (const a of data.appointments) {
       insA.run({
@@ -495,6 +658,7 @@ function restoreFrom(data) {
         status: STATUSES.includes(a.status) ? a.status : "pending",
         reminder_sent: a.reminder_sent ? 1 : 0,
         doctor_id: doctorIds.has(a.doctor_id) ? a.doctor_id : ownerId,
+        plan_id: planIds.has(a.plan_id) ? a.plan_id : null,
         created_at: a.created_at ?? null,
       });
     }
@@ -567,7 +731,11 @@ if (BOT_TOKEN) {
         chatId,
         `Вітаємо, ${patient.name}! 👋\n\nВас підключено до системи нагадувань. Ви отримуватимете повідомлення за добу до запису.`
       );
-      const doctorIds = db.prepare("SELECT DISTINCT doctor_id AS id FROM appointments WHERE patient_id = ?").all(patient.id);
+      const doctorIds = db
+        .prepare(
+          "SELECT doctor_id AS id FROM appointments WHERE patient_id = ? UNION SELECT doctor_id FROM patient_doctors WHERE patient_id = ?"
+        )
+        .all(patient.id, patient.id);
       notifyDoctors(doctorIds.map((r) => r.id), `📲 ${patient.name} підключив(ла) Telegram-нагадування`);
       return;
     }
@@ -835,6 +1003,7 @@ app.get("/api/patients", (req, res) => {
   const list = filterPatients(patientSummaries(scopeOf(req)), req.query.q);
   const byName = (a, b) => a.name.localeCompare(b.name, "uk");
   if (sort === "last") list.sort((a, b) => (b.last_visit || "").localeCompare(a.last_visit || "") || byName(a, b));
+  else if (sort === "debt") list.sort((a, b) => b.debt - a.debt || byName(a, b));
   else if (sort === "spent") list.sort((a, b) => b.total_spent - a.total_spent || byName(a, b));
   else list.sort(byName);
   res.json(list);
@@ -872,7 +1041,31 @@ app.get("/api/patients/:id", (req, res) => {
   }
   const procedures = [...procMap.values()].sort((a, b) => b.count - a.count || b.sum - a.sum);
 
-  res.json({ patient: summary, procedures, appointments });
+  res.json({ patient: summary, procedures, appointments, plans: loadPlans({ doctorId: scopeOf(req), patientId: id }) });
+});
+
+// Add a patient without an appointment
+app.post("/api/patients", (req, res) => {
+  const name = String(req.body.name || "").trim();
+  if (!name) throw httpError(400, "Вкажіть ПІБ пацієнта");
+  const notes = clean(req.body.notes);
+  const doctorId = pickDoctor(req, req.doctor.id);
+  const result = db.transaction(() => {
+    const r = findOrCreatePatient(req, name, String(req.body.phone || "").trim());
+    linkPatient(r.id, doctorId);
+    if (notes) {
+      const cur = getPatientRow(r.id).notes;
+      if (!cur) db.prepare("UPDATE patients SET notes = ? WHERE id = ?").run(notes, r.id);
+      else if (!cur.includes(notes)) db.prepare("UPDATE patients SET notes = ? WHERE id = ?").run(`${cur}\n\n${notes}`, r.id);
+    }
+    const cur = getPatientRow(r.id);
+    const alert = clean(req.body.alert);
+    // Never silently drop a warning that is already on the card
+    const newAlert = !alert ? cur.alert : !cur.alert || alert.includes(cur.alert) ? alert : `${cur.alert}; ${alert}`;
+    db.prepare("UPDATE patients SET alert = ?, source = ? WHERE id = ?").run(newAlert, cur.source || clean(req.body.source), r.id);
+    return r;
+  })();
+  res.json(result);
 });
 
 app.put("/api/patients/:id", (req, res) => {
@@ -882,7 +1075,11 @@ app.put("/api/patients/:id", (req, res) => {
   if (!name) throw httpError(400, "ПІБ не може бути порожнім");
   const phone = b.phone !== undefined ? clean(b.phone) : p.phone;
   const notes = b.notes !== undefined ? clean(b.notes) : p.notes;
-  db.prepare("UPDATE patients SET name = ?, phone = ?, notes = ? WHERE id = ?").run(name, phone, notes, p.id);
+  const alert = b.alert !== undefined ? clean(b.alert) : p.alert;
+  const source = b.source !== undefined ? clean(b.source) : p.source;
+  db.prepare("UPDATE patients SET name = ?, phone = ?, notes = ?, alert = ?, source = ? WHERE id = ?").run(
+    name, phone, notes, alert, source, p.id
+  );
   res.json(publicPatient(getPatientRow(p.id)));
 });
 
@@ -892,6 +1089,9 @@ app.delete("/api/patients/:id", requireAdmin, (req, res) => {
   saveLocalBackup("before-delete-patient");
   db.transaction(() => {
     db.prepare("DELETE FROM appointments WHERE patient_id = ?").run(id);
+    db.prepare("DELETE FROM patient_doctors WHERE patient_id = ?").run(id);
+    db.prepare("DELETE FROM payments WHERE plan_id IN (SELECT id FROM plans WHERE patient_id = ?)").run(id);
+    db.prepare("DELETE FROM plans WHERE patient_id = ?").run(id);
     db.prepare("DELETE FROM patients WHERE id = ?").run(id);
   })();
   res.json({ ok: true });
@@ -907,6 +1107,14 @@ app.post("/api/patients/:id/merge", requireAdmin, (req, res) => {
   saveLocalBackup("before-merge");
   const moved = db.transaction(() => {
     const n = db.prepare("UPDATE appointments SET patient_id = ? WHERE patient_id = ?").run(keep.id, other.id).changes;
+    db.prepare("INSERT OR IGNORE INTO patient_doctors SELECT ?, doctor_id FROM patient_doctors WHERE patient_id = ?").run(keep.id, other.id);
+    db.prepare("DELETE FROM patient_doctors WHERE patient_id = ?").run(other.id);
+    db.prepare("UPDATE plans SET patient_id = ? WHERE patient_id = ?").run(keep.id, other.id);
+    db.prepare("UPDATE patients SET alert = ?, source = ? WHERE id = ?").run(
+      [...new Set([keep.alert, other.alert].filter(Boolean))].join("; ") || null,
+      keep.source || other.source,
+      keep.id
+    );
     const notes = [keep.notes, other.notes].filter(Boolean).join("\n\n");
     db.prepare("UPDATE patients SET phone = ?, telegram_chat_id = ?, notes = ? WHERE id = ?").run(
       keep.phone || other.phone,
@@ -918,6 +1126,68 @@ app.post("/api/patients/:id/merge", requireAdmin, (req, res) => {
     return n;
   })();
   res.json({ ok: true, moved });
+});
+
+// --- Treatment plans ---
+// Ready-made field sets plus the ones this doctor has already used
+app.get("/api/plans/templates", (req, res) => {
+  const seen = new Map(PLAN_TEMPLATES.map((t) => [norm(t.title), t]));
+  const own = db
+    .prepare("SELECT title, fields FROM plans WHERE ? IS NULL OR doctor_id = ? ORDER BY id")
+    .all(scopeOf(req), scopeOf(req));
+  for (const p of own) {
+    const fields = JSON.parse(p.fields).map(({ label, type }) => ({ label, type }));
+    if (fields.length) seen.set(norm(p.title), { title: p.title, fields });
+  }
+  res.json([...seen.values()]);
+});
+
+app.post("/api/patients/:id/plans", (req, res) => {
+  const patient = patientFor(req, req.params.id);
+  const doctorId = pickDoctor(req, req.doctor.id);
+  const f = planInput(req.body);
+  const id = db.transaction(() => {
+    linkPatient(patient.id, doctorId);
+    return db
+      .prepare("INSERT INTO plans (patient_id, doctor_id, title, status, cost, fields) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(patient.id, doctorId, f.title, f.status, f.cost, f.fields).lastInsertRowid;
+  })();
+  res.json({ id: Number(id) });
+});
+
+app.put("/api/plans/:id", (req, res) => {
+  const p = planFor(req, req.params.id);
+  const f = planInput(req.body);
+  db.prepare("UPDATE plans SET title = ?, status = ?, cost = ?, fields = ? WHERE id = ?").run(f.title, f.status, f.cost, f.fields, p.id);
+  res.json({ id: p.id });
+});
+
+app.delete("/api/plans/:id", (req, res) => {
+  const p = planFor(req, req.params.id);
+  saveLocalBackup("before-delete-plan");
+  db.transaction(() => {
+    db.prepare("DELETE FROM payments WHERE plan_id = ?").run(p.id);
+    db.prepare("UPDATE appointments SET plan_id = NULL WHERE plan_id = ?").run(p.id);
+    db.prepare("DELETE FROM plans WHERE id = ?").run(p.id);
+  })();
+  res.json({ ok: true });
+});
+
+app.post("/api/plans/:id/payments", (req, res) => {
+  const p = planFor(req, req.params.id);
+  const amount = priceNum(req.body.amount);
+  if (amount <= 0) throw httpError(400, "Вкажіть суму");
+  if (!isYmd(req.body.date)) throw httpError(400, "Невірна дата");
+  db.prepare("INSERT INTO payments (plan_id, date, amount, comment) VALUES (?, ?, ?, ?)").run(p.id, req.body.date, amount, clean(req.body.comment));
+  res.json({ ok: true });
+});
+
+app.delete("/api/payments/:id", (req, res) => {
+  const x = db.prepare("SELECT * FROM payments WHERE id = ?").get(Number(req.params.id));
+  if (!x) throw httpError(404, "Оплату не знайдено");
+  planFor(req, x.plan_id);
+  db.prepare("DELETE FROM payments WHERE id = ?").run(x.id);
+  res.json({ ok: true });
 });
 
 // --- Appointments ---
@@ -952,10 +1222,11 @@ app.post("/api/appointments", (req, res) => {
     const patientId = resolvePatient(req);
     return db
       .prepare(
-        `INSERT INTO appointments (patient_id, date, time_from, time_to, visit_type, price, comment, status, doctor_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO appointments (patient_id, date, time_from, time_to, visit_type, price, comment, status, doctor_id, plan_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(patientId, f.date, f.time_from, f.time_to, f.visit_type, f.price, f.comment, f.status, doctorId).lastInsertRowid;
+      .run(patientId, f.date, f.time_from, f.time_to, f.visit_type, f.price, f.comment, f.status, doctorId,
+        validPlan(req.body.plan_id, patientId, doctorId)).lastInsertRowid;
   })();
   res.json(getAppt(id));
 });
@@ -970,7 +1241,7 @@ app.put("/api/appointments/:id", (req, res) => {
     db.prepare(
       `UPDATE appointments
        SET patient_id = ?, date = ?, time_from = ?, time_to = ?, visit_type = ?, price = ?, comment = ?, status = ?,
-           reminder_sent = ?, doctor_id = ?
+           reminder_sent = ?, doctor_id = ?, plan_id = ?
        WHERE id = ?`
     ).run(
       patientId,
@@ -983,6 +1254,7 @@ app.put("/api/appointments/:id", (req, res) => {
       f.status,
       moved ? 0 : existing.reminder_sent,
       doctorId,
+      validPlan(req.body.plan_id !== undefined ? req.body.plan_id : existing.plan_id, patientId, doctorId),
       existing.id
     );
   })();
@@ -1012,6 +1284,10 @@ app.get("/api/stats", (req, res) => {
     .prepare(`${APPT_SELECT} WHERE substr(a.date, 1, 7) = ? AND (? IS NULL OR a.doctor_id = ?) ORDER BY a.date, a.time_from`)
     .all(month, scope, scope);
 
+  const allPayments = loadPayments(scope);
+  const payments = allPayments.filter((x) => x.date.startsWith(month));
+  const sumPay = (list) => list.reduce((sum, x) => sum + x.amount, 0);
+
   // Per-doctor breakdown: only for admins looking at the whole clinic
   let byDoctor = null;
   if (scope === null) {
@@ -1027,18 +1303,19 @@ app.get("/api/stats", (req, res) => {
           active: !!d.active,
           total: mine.length,
           visits_done: was.length,
-          revenue: was.reduce((sum, a) => sum + priceNum(a.price), 0),
+          revenue: was.reduce((sum, a) => sum + priceNum(a.price), 0) + sumPay(payments.filter((x) => x.doctor_id === d.id)),
           missed: mine.filter((a) => MISSED_STATUSES.includes(a.status)).length,
         };
       })
-      .filter((d) => d.active || d.total)
+      .filter((d) => d.active || d.total || d.revenue)
       .sort((a, b) => b.revenue - a.revenue || b.visits_done - a.visits_done);
   }
 
   const done = appts.filter((a) => a.status === "done");
   const cancelled = appts.filter((a) => a.status === "cancelled").length;
   const noShow = appts.filter((a) => a.status === "no_show").length;
-  const revenue = done.reduce((s, a) => s + priceNum(a.price), 0);
+  const visitRevenue = done.reduce((s, a) => s + priceNum(a.price), 0);
+  const revenue = visitRevenue + sumPay(payments);
   const expected = appts
     .filter((a) => a.date >= today && OPEN_STATUSES.includes(a.status))
     .reduce((s, a) => s + priceNum(a.price), 0);
@@ -1056,6 +1333,18 @@ app.get("/api/stats", (req, res) => {
 
   const firstDates = db.prepare("SELECT patient_id, MIN(date) AS first FROM appointments WHERE ? IS NULL OR doctor_id = ? GROUP BY patient_id").all(scope, scope);
   const newPatients = firstDates.filter((r) => r.first && r.first.startsWith(month)).length;
+
+  // Where patients come from: new patients and this month's money per source
+  const srcOf = new Map(db.prepare("SELECT id, source FROM patients").all().map((p) => [p.id, p.source]));
+  const srcMap = new Map();
+  const src = (patientId) => {
+    const name = srcOf.get(patientId) || "Не вказано";
+    if (!srcMap.has(norm(name))) srcMap.set(norm(name), { name, new_patients: 0, revenue: 0 });
+    return srcMap.get(norm(name));
+  };
+  for (const r of firstDates) if (r.first && r.first.startsWith(month)) src(r.patient_id).new_patients++;
+  for (const a of done) if (priceNum(a.price)) src(a.patient_id).revenue += priceNum(a.price);
+  for (const x of payments) src(x.patient_id).revenue += x.amount;
 
   const procMap = new Map();
   for (const a of done) {
@@ -1082,14 +1371,15 @@ app.get("/api/stats", (req, res) => {
     .all(months[0], months[5], scope, scope);
   const trend = months.map((ym) => {
     const rows = trendRows.filter((r) => r.ym === ym);
-    return { month: ym, revenue: rows.reduce((s, r) => s + priceNum(r.price), 0), visits: rows.length };
+    const paid = sumPay(allPayments.filter((x) => x.date.startsWith(ym)));
+    return { month: ym, revenue: rows.reduce((s, r) => s + priceNum(r.price), 0) + paid, visits: rows.length };
   });
 
   res.json({
     month,
     revenue,
     visits_done: done.length,
-    avg_check: done.length ? Math.round(revenue / done.length) : 0,
+    avg_check: done.length ? Math.round(visitRevenue / done.length) : 0,
     total: appts.length,
     cancelled,
     no_show: noShow,
@@ -1097,6 +1387,9 @@ app.get("/api/stats", (req, res) => {
     expected,
     new_patients: newPatients,
     by_doctor: byDoctor,
+    plan_payments: sumPay(payments),
+    debt: loadPlans({ doctorId: scope }).reduce((sum, p) => sum + p.debt, 0),
+    sources: [...srcMap.values()].sort((a, b) => b.new_patients - a.new_patients || b.revenue - a.revenue),
     unmarked,
     procedures: [...procMap.values()].sort((a, b) => b.sum - a.sum || b.count - a.count),
     trend,
@@ -1126,7 +1419,7 @@ function sendCsv(res, filename, rows) {
 
 app.get("/api/export/patients.csv", (req, res) => {
   const list = patientSummaries(scopeOf(req)).sort((a, b) => a.name.localeCompare(b.name, "uk"));
-  const rows = [["ПІБ", "Телефон", "Telegram", "Візитів (був)", "Сума, грн", "Скасувань/неявок", "Останній візит", "Наступний запис", "Нотатки"]];
+  const rows = [["ПІБ", "Телефон", "Telegram", "Візитів (був)", "Сума, грн", "Скасувань/неявок", "Борг, грн", "Останній візит", "Наступний запис", "Звідки", "Увага", "Нотатки"]];
   for (const p of list) {
     rows.push([
       p.name,
@@ -1135,8 +1428,11 @@ app.get("/api/export/patients.csv", (req, res) => {
       p.visits_done,
       p.total_spent,
       p.missed,
+      p.debt,
       p.last_visit ? fmtDateUA(p.last_visit) : "",
       p.next_visit ? fmtDateUA(p.next_visit) : "",
+      p.source,
+      p.alert,
       p.notes,
     ]);
   }
@@ -1163,6 +1459,18 @@ app.get("/api/export/appointments.csv", (req, res) => {
     ]);
   }
   sendCsv(res, `appointments-${kyivDate()}.csv`, rows);
+});
+
+app.get("/api/export/plans.csv", (req, res) => {
+  const names = new Map(db.prepare("SELECT id, name, phone FROM patients").all().map((p) => [p.id, p]));
+  const st = { active: "Триває", done: "Завершено", cancelled: "Скасовано" };
+  const rows = [["Пацієнт", "Телефон", "Лікар", "План", "Статус", "Вартість, грн", "Внесено, грн", "Борг, грн", "Деталі"]];
+  for (const p of loadPlans({ doctorId: scopeOf(req) })) {
+    const who = names.get(p.patient_id) || {};
+    const details = p.fields.filter((f) => f.value).map((f) => `${f.label}: ${f.type === "date" ? fmtDateUA(f.value) : f.value}`);
+    rows.push([who.name, who.phone, p.doctor_name, p.title, st[p.status], p.cost, p.paid, p.debt, details.join("; ")]);
+  }
+  sendCsv(res, `plans-${kyivDate()}.csv`, rows);
 });
 
 // --- Backup / restore ---
